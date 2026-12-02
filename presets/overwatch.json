@@ -1,0 +1,11 @@
+{
+  "game": "overwatch",
+  "process": "Overwatch.exe",
+  "roi": [
+    {"name": "killfeed", "rect": [0.60, 0.02, 0.38, 0.14]}
+  ],
+  "events": [
+    {"name": "kill", "signal": "roi", "roi": "killfeed", "hint": "击杀播报里出现你的名字"},
+    {"name": "death", "signal": "roi", "roi": "killfeed", "hint": "击杀播报里出现你的死亡"}
+  ]
+}

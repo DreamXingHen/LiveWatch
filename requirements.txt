@@ -1,0 +1,6 @@
+# Development dependencies. The portable launcher uses the bundled pydeps directory.
+numpy
+pillow
+PySide6-Essentials
+shiboken6
+sherpa-onnx==2.0.0

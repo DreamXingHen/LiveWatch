@@ -1,0 +1,16 @@
+{
+  "name": "dsh-livewatch-wake",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "livewatch 的唤醒桥：从 livewatch 领取事件，在指定工作区创建/复用一个会话并投递提示词。",
+  "main": "lib/index.js",
+  "files": ["lib", "README.md"],
+  "exports": {
+    ".": "./lib/index.js"
+  },
+  "dsh": {
+    "kind": "package-plugin"
+  },
+  "license": "MIT"
+}

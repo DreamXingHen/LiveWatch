@@ -1,0 +1,21 @@
+# livewatch 的 ACP 视觉路由覆盖层（用 `dsh acp --patch <本文件>` 加载）
+#
+# 背景：ACP app 默认只带 DeepSeek 路由，而 deepseek-v4-flash / v4-pro 都
+# 不声明 image 输入，宿主会把 MCP 工具返回的图替换成
+#   [image unavailable: ... does not declare image input ...]
+# 这里加一条 OpenRouter 路由 + 视觉模型，让工具结果的图真正进模型。
+#
+# 密钥由 credentials 服务解析（OPENROUTER_API_KEY），不写死在这里。
+- id: llm-pi-ai
+  config:
+    providers:
+      openrouter:
+        models:
+          - id: ~deepseek/deepseek-flash-latest
+            name: "DeepSeek: DeepSeek Flash Latest"
+            contextWindow: 1048576
+            maxTokens: 943718
+            input:
+              - text
+              - image
+        apiKeyEnv: OPENROUTER_API_KEY

@@ -1,0 +1,55 @@
+# LiveWatch
+
+LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成故事板和本地录像。随附视觉模型可以保持安静、在窗口提示，或把值得进一步处理的事件交给 Agent。也可以启用本机中文转录和语音唤醒。
+
+[使用说明](docs/ASSISTANT_USAGE.md) · [LiveWatch Skill](.agents/skills/dsh-live-watch/SKILL.md) · [DSH 唤醒插件](dsh-plugin-livewatch-wake/README.md)
+
+## 启动
+
+1. 在 Windows x64 上打开便携包目录，例如 `D:\LiveWatch`，双击 `Start-LiveWatch.cmd`。启动后按需手动开始采集。
+2. 在「采集」选择桌面或 OBS 虚拟摄像头，设置画质和帧率并保存。使用 OBS 时，先在 OBS 启动虚拟摄像头。
+3. 使用视觉分流时在「小模型」页启用，默认接入本机 `http://127.0.0.1:9931`。使用语音时在「Agent」页启用「麦克风唤醒与中文离线转录」，默认唤醒词为「小助手」。
+
+在任一已配齐资产的目录中可以运行 `Start-LiveWatch.cmd --check`，核对便携 Python、依赖与模型文件。
+
+## MCP 与 DSH
+
+默认 MCP 地址为 `http://127.0.0.1:8791/mcp`，实际地址以「Agent」页为准。搬动程序目录时，只要端口相同，已有 HTTP MCP 注册仍可用。DSH 唤醒插件的安装来源和 `workspacePath` 应使用新目录。配置和安装见 [DSH 插件说明](dsh-plugin-livewatch-wake/README.md)。保留 `.agents/skills/`，让 Agent 从对应工作区加载 Skill。
+
+同时保留运行版和开发副本时，通常只启动其中一份。两份同时运行需各自配置 MCP 端口和视觉模型地址，并在宿主注册要连接的实例。
+
+## 从源码运行
+
+GitHub 版提交源码、文档、预设和测试。便携运行库、模型、`config.json`、数据库、日志和录像由 `.gitignore` 排除。
+
+已经有完整便携包时，把其中的 `runtime/python/`、`pydeps/`、`vendor/` 和 `models/` 按原目录结构复制到源码目录，即可使用 `Start-LiveWatch.cmd`。保存设置后会生成本机的 `config.json`。
+
+也可以使用 Windows x64 Python 3.13 建立开发环境。采集需要可执行的 FFmpeg，可放在 `vendor/ffmpeg/ffmpeg.exe` 或加入系统 `PATH`。
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -B run.pyw
+```
+
+按需准备本机模型资产，并保留上游许可证。
+
+| 功能 | 所需文件 | 来源 |
+|---|---|---|
+| FFmpeg 采集与录像 | `vendor/ffmpeg/ffmpeg.exe`，或在 `PATH` 中提供 `ffmpeg` | [FFmpeg Windows 构建](https://ffmpeg.org/download.html#build-windows) |
+| 本机视觉推理 | Windows x64 llama.cpp 构建解压到 `vendor/llama.cpp/`，保留 `llama-server.exe` 和随附 DLL | [llama.cpp 构建](https://github.com/ggml-org/llama.cpp/releases) |
+| 随附视觉模型 | `models/LFM3-VL-2B-GGUF/LFM3-VL-2B-Q4_K_M.gguf` 及同目录 `mmproj-LFM3-VL-2B-Q8_0.gguf` | [Liquid AI 模型](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF/tree/main) |
+| 中文离线转录 | `models/Zipformer-CTC-Small-ZH-INT8/model.int8.onnx` 及同目录 `tokens.txt` | [中文模型文件](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16/tree/220fccc) |
+
+运行测试可用 `.venv` 的 Python，或便携目录的 `runtime/python/python.exe`。测试使用本机回环接口。
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests
+node --test .\dsh-plugin-livewatch-wake\test\delivery.test.js
+```
+
+## 本机数据与发布
+
+默认录像在 `recordings/`，事件和规则在 `data/assistant.sqlite3`，日志在 `logs/`。个人迁移时退出应用后再复制这些目录。旧记录可能带原录像的绝对路径，通过 `watch_review` 按时间查询可以用到新目录中的录像。
+
+用 Git 或 GitHub Desktop 提交时可用 `git status --short --ignored` 核对提交范围。发布源码时提交 Git 管理的文件。完整工作目录可能同时含有本地模型和运行数据。 [GitHub 忽略规则说明](https://docs.github.com/en/get-started/git-basics/ignoring-files)
