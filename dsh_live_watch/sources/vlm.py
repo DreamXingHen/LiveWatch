@@ -124,26 +124,6 @@ class Vlm:
         except Exception:
             return False
 
-    def warmup(self, width: int = 1800, height: int = 506) -> float:
-        """用接近故事板的尺寸打一发热身请求，把冷启动的 10–20s 在开机时付掉。
-
-        LFM3 每种图像尺寸第一次都要重新构建 Vulkan 图（见 docs/MEASUREMENTS.md），
-        不预热的话线上第一帧几乎必超时。返回耗时秒数，失败抛异常由调用方吞掉。
-        """
-        image = Image.new("RGB", (max(64, int(width)), max(64, int(height))), (24, 24, 24))
-        buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=60)
-        b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
-        messages = [
-            dict(role="system", content=ANNOTATE_SYS),
-            dict(role="user", content=[
-                dict(type="image_url", image_url=dict(url=f"data:image/jpeg;base64,{b64}")),
-            ]),
-        ]
-        started = time.monotonic()
-        self._chat(messages, max_tokens=8, timeout=self.cold_timeout)
-        return time.monotonic() - started
-
     def annotate(self, jpeg: bytes) -> str | None:
         """一张图 → 一句描述。失败返回 None（注解是增值，不是必需）。"""
         try:
@@ -175,14 +155,10 @@ class Vlm:
         except Exception:
             return None
 
-    def check_inference(self) -> ModelAssessment:
-        """Exercise the visual routing path without capturing the screen.
-
-        冷启动可能吃掉 60s+（8 格故事板的图比这个 168×168 小图还重），
-        所以这一步用冷启动预算，避免刚启动就误报"推理失败"。
-        """
+    def check_inference(self, size: tuple[int, int] = (168, 168)) -> ModelAssessment:
+        """Validate and warm the visual routing path with a synthetic frame."""
         jpeg = io.BytesIO()
-        Image.new("RGB", (168, 168), (48, 112, 184)).save(jpeg, "JPEG")
+        Image.new("RGB", size, (48, 112, 184)).save(jpeg, "JPEG")
         observation = Observation(FrameRef("model-check", "test", 0, 0.0), {"kind": "overview"},
                                   [("evidence", jpeg.getvalue())])
         result = self.assess(observation, [], raise_errors=True, timeout=self.cold_timeout)

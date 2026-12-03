@@ -66,7 +66,7 @@ $pluginPath = (Resolve-Path -LiteralPath '.\dsh-plugin-livewatch-wake').Path.Rep
 dsh plugin --profile desktop add "link:$pluginPath"
 ```
 
-安装后重新打开 DSH 桌面版。运行 `Start-LiveWatch.cmd` 时由 DSH 插件领取任务。ACP 独立模式通过 `Start-WakeBridge.cmd` 启动。
+安装后重新打开 DSH 桌面版。打开 `LiveWatch.exe` 或运行 `Start-LiveWatch.cmd` 后，DSH 插件可从 HTTP MCP 领取任务。ACP 独立模式通过 `Start-WakeBridge.cmd` 启动。
 
 ## 卸载
 

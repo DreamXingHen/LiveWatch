@@ -308,38 +308,8 @@ class Session:
             except ValueError as exc:
                 status, detail = "unreachable", str(exc)
         self._assistant.set_model(None)
-        if self.vlm is not None:
-            threading.Thread(target=self._warmup_vlm, args=(self.vlm, s), name="vlm-warmup",
-                             daemon=True).start()
         self.state.set_vlm(status=status, detail=detail, url=s.vlm_url, healthy=False,
                            inference_status="idle", inference_detail="", last_ms=None)
-
-    def _warmup_vlm(self, client, settings) -> None:
-        """开机预热：把图像路径的冷启动代价（10–20s）在开机时付掉。
-
-        不预热的话，第一条真实事件几乎必然撞上冷启动，注解会超时丢掉。
-        """
-        deadline = time.monotonic() + 180
-        while not self._closed and time.monotonic() < deadline:
-            if client.health():
-                break
-            time.sleep(2)
-        else:
-            return
-        width = int(getattr(settings, "sheet_width", 1800) or 1800)
-        width = max(320, min(4000, width))
-        height = max(64, width * 9 // 32)
-        try:
-            elapsed = client.warmup(width, height)
-            self.state.log(f"小模型预热完成：{width}×{height} 用时 {elapsed:.1f}s")
-            # 预热期间的健康探针可能先撞上冷启动、把状态标成 error；模型热了要刷回来，
-            # 否则界面会一直显示"推理失败"（实际已经能用了）。
-            if self.state.snapshot()["vlm"].get("inference_status") == "error":
-                self.state.set_vlm(inference_status="ok", inference_detail="",
-                                   last_ms=int(elapsed * 1000))
-                self.state.log("小模型推理状态已恢复（预热后复测）")
-        except Exception as error:
-            self.state.log(f"小模型预热失败：{type(error).__name__}: {error}", "warn")
 
     def refresh_vlm_health(self) -> None:
         client = self.vlm
@@ -358,8 +328,9 @@ class Session:
             self.state.set_vlm(status=status, healthy=ready,
                                detail="已连接" if ready else "等候模型服务 · 如持续失败请查看模型日志",
                                inference_status="checking" if ready else "idle", inference_detail="", last_ms=None)
+            size = self._capture_size()
         if connection is not None:
-            self._measure_inference(connection, client.check_inference)
+            self._measure_inference(connection, client.check_inference, size)
             with self._lifecycle:
                 if not self._closed and connection is self._vlm_connection:
                     self._assistant.set_model(partial(self._assess, client, connection))

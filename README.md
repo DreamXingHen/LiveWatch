@@ -6,7 +6,7 @@ LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成�
 
 ## 启动
 
-1. 在 Windows x64 上打开便携包目录，例如 `D:\LiveWatch`，双击 `Start-LiveWatch.cmd`。启动后按需手动开始采集。
+1. 在 Windows x64 上打开便携包目录，例如 `D:\LiveWatch`，双击 `LiveWatch.exe`（也可使用 `Start-LiveWatch.cmd`）。EXE 是便携目录的启动器，需与 `runtime/`、`run.pyw` 和其他资源一起保留。启动后按需手动开始采集。
 2. 在「采集」选择桌面或 OBS 虚拟摄像头，设置画质和帧率并保存。使用 OBS 时，先在 OBS 启动虚拟摄像头。
 3. 使用视觉分流时在「小模型」页启用，默认接入本机 `http://127.0.0.1:9931`。使用语音时在「Agent」页启用「麦克风唤醒与中文离线转录」，默认唤醒词为「小助手」。
 
@@ -14,9 +14,17 @@ LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成�
 
 ## MCP 与 DSH
 
-默认 MCP 地址为 `http://127.0.0.1:8791/mcp`，实际地址以「Agent」页为准。搬动程序目录时，只要端口相同，已有 HTTP MCP 注册仍可用。DSH 唤醒插件的安装来源和 `workspacePath` 应使用新目录。配置和安装见 [DSH 插件说明](dsh-plugin-livewatch-wake/README.md)。保留 `.agents/skills/`，让 Agent 从对应工作区加载 Skill。
+默认 MCP 地址为 `http://127.0.0.1:8791/mcp`，实际地址以「Agent」页为准。使用 DSH 的 HTTP 注册时，先打开 LiveWatch，再由 DSH 连接。搬动程序目录时，只要端口相同，已有 HTTP MCP 注册仍可用。DSH 唤醒插件的安装来源和 `workspacePath` 应使用新目录。配置和安装见 [DSH 插件说明](dsh-plugin-livewatch-wake/README.md)。保留 `.agents/skills/`，让 Agent 从对应工作区加载 Skill。
 
 同时保留运行版和开发副本时，通常只启动其中一份。两份同时运行需各自配置 MCP 端口和视觉模型地址，并在宿主注册要连接的实例。
+
+## 构建 EXE
+
+在 Windows 开发者命令提示符或 PowerShell 中，用 .NET Framework C# 编译器构建便携启动器。`LiveWatch.exe` 和运行资源应位于同一目录。`.gitignore` 排除了生成的 EXE。
+
+```powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /reference:System.Windows.Forms.dll /out:LiveWatch.exe scripts/LiveWatch.cs
+```
 
 ## 从源码运行
 
@@ -49,6 +57,15 @@ node --test .\dsh-plugin-livewatch-wake\test\delivery.test.js
 ```
 
 ## 本机数据与发布
+
+源码、说明、Skill、游戏预设、测试、启动脚本及 EXE 同步到本机 GitHub 工作目录。生成的 EXE 在 Git 中忽略，发布时可从同目录的启动器源码构建。
+
+| 保留在运行环境的内容 | 同步说明 |
+|---|---|
+| `runtime/`、`pydeps/`、`vendor/`、`wheels/`、`.venv/` | Python、依赖和第三方可执行文件属于便携环境。已有副本可继续使用。 |
+| `models/` | 包含本地模型权重。下载来源见上文。 |
+| `config.json`、`data/`、`recordings/` | 包含本机设置、历史、截图与录像。个人迁移可另行拷贝。 |
+| `logs/`、`tmp/`、缓存 | 本机生成，可能含调试数据或绝对路径。 |
 
 默认录像在 `recordings/`，事件和规则在 `data/assistant.sqlite3`，日志在 `logs/`。个人迁移时退出应用后再复制这些目录。旧记录可能带原录像的绝对路径，通过 `watch_review` 按时间查询可以用到新目录中的录像。
 
