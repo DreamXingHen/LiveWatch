@@ -37,11 +37,14 @@ class LocalModel:
     def apply(self, enabled: bool, url: str) -> None:
         if not enabled or url.rstrip("/") != MODEL_URL:
             self.stop()
+            self.state.set_vlm(service_source="external" if enabled else "off", service_error="")
             return
         if self.process and self.process.poll() is None:
+            self.state.set_vlm(service_source="bundled", service_error="")
             return
         try:
             with socket.create_connection(("127.0.0.1", MODEL_PORT), timeout=0.25):
+                self.state.set_vlm(service_source="external", service_error="")
                 return  # There is already a service or another owner on this port.
         except OSError:
             pass
@@ -50,8 +53,10 @@ class LocalModel:
             MODEL_LOG.parent.mkdir(parents=True, exist_ok=True)
             with MODEL_LOG.open("wb") as log:
                 self.process = spawn.popen(args, stdout=log, stderr=subprocess.STDOUT)
+            self.state.set_vlm(service_source="bundled", service_error="")
             self.state.log("正在启动随附小模型，详细输出见 logs/local-model.log")
         except OSError as exc:
+            self.state.set_vlm(service_source="bundled", service_error=str(exc))
             self.state.log(f"随附小模型启动失败：{exc}", "error")
 
     def stop(self) -> None:

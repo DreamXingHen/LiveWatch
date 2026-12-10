@@ -30,8 +30,10 @@ class AppState:
                         requests=0)
         self.recorder = dict(status="off", detail="未开启", path=None, bytes=0)
         self.vlm = dict(status="off", detail="未启用", url="", healthy=False,
-                        inference_status="idle", inference_detail="", last_ms=None)
-        self.voice = dict(status="off", detail="等待采集")
+                        inference_status="idle", inference_detail="", last_ms=None,
+                        service_source="off", service_error="")
+        self.voice = dict(status="off", detail="等待采集", asr_status="idle",
+                          asr_detail="未加载 · 首次语音提问时加载", asr_resident=False)
         self.pipeline = dict(events=0, frames=0, gate_ms=0.0, stamp_ms=0.0, png_ms=0.0,
                              paused=False)
         self.agent_result = None
@@ -88,6 +90,10 @@ class AppState:
     def set_voice(self, status: str, detail: str) -> None:
         with self._lock:
             self.voice.update(status=status, detail=detail)
+
+    def set_voice_asr(self, status: str, detail: str, resident: bool) -> None:
+        with self._lock:
+            self.voice.update(asr_status=status, asr_detail=detail, asr_resident=resident)
 
     def set_pipeline(self, **kw) -> None:
         with self._lock:

@@ -129,6 +129,27 @@ class SessionTests(unittest.TestCase):
             callback(object(), '这条过期')
             ask.assert_called_once_with('看看画面')
 
+    def test_changing_voice_source_restarts_voice_without_restarting_video(self):
+        settings = Settings(source='obs', cold_backup=False, voice_enabled=True, voice_device='Cable')
+        session = Session(settings, AppState(), storage=self.store)
+        self.addCleanup(session.close)
+        with patch('dsh_live_watch.runtime.session.CaptureSource', CaptureFixture), \
+                patch.object(session.voice, 'start') as start_voice:
+            session.start()
+            video = session.source
+            self.assertIsNone(start_voice.call_args.kwargs['application'])
+            session.apply_settings(replace(settings, voice_source='application', voice_application='obs64.exe'))
+            self.assertIs(session.source, video)
+            self.assertEqual(start_voice.call_args.kwargs['application'], 'obs64.exe')
+            session.apply_settings(replace(settings, voice_source='system'))
+            self.assertIs(session.source, video)
+            self.assertTrue(start_voice.call_args.kwargs['system'])
+            self.assertIsNone(start_voice.call_args.kwargs['application'])
+            session.apply_settings(settings)
+            self.assertIs(session.source, video)
+            self.assertIsNone(start_voice.call_args.kwargs['application'])
+            self.assertEqual(start_voice.call_args.args[0], 'Cable')
+
     def test_ddagrab_interrupt_falls_back_and_stop_cancels_restart(self):
         with patch('dsh_live_watch.runtime.session.CaptureSource', CaptureFixture), \
                 patch('dsh_live_watch.runtime.session.probe_ddagrab', return_value={'ok': True}):

@@ -1,4 +1,4 @@
-"""Decode microphone utterances with the bundled Mandarin CPU recognizer."""
+"""Decode utterances with the bundled Mandarin CPU recognizer."""
 from io import BytesIO
 import wave
 

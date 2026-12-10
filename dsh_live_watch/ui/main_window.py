@@ -55,7 +55,7 @@ class MainWindow(QWidget):
         self.row_cap = StatusCard("画面采集")
         self.row_observer = StatusCard("故事板与观察")
         self.row_rec = StatusCard("录像归档")
-        self.row_vlm = StatusCard("本地小模型")
+        self.row_vlm = StatusCard("视频小模型")
         self.row_mcp = StatusCard("Agent 接口")
         for card in (self.row_cap, self.row_observer, self.row_rec, self.row_vlm, self.row_mcp):
             statuses.addWidget(card, 1)
@@ -103,7 +103,7 @@ class MainWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         layout.addWidget(_label("功能设置", "section"))
-        self.controls = SettingsPanel(self.s)
+        self.controls = SettingsPanel(self.s, on_voice_enrollment=self.session.set_voice_enrollment)
         layout.addWidget(self.controls, 1)
         self.apply_status = _label("", "muted")
         self.apply_status.setWordWrap(True)
@@ -161,6 +161,7 @@ class MainWindow(QWidget):
         self.controls.voice_status.setText(
             snapshot["voice"]["detail"] if self.s.voice_enabled else "语音唤醒已关闭"
         )
+        self.controls.asr_status.setText(snapshot["voice"]["asr_detail"])
         source = SOURCE_NAMES[self.s.source]
         if cap["healthy"]:
             self.row_cap.update_state("ok", f"{source} · {cap['fps']:g} FPS",
@@ -198,21 +199,7 @@ class MainWindow(QWidget):
             self.row_rec.update_state(level, "录像失败 · 查看日志" if level == "bad" else rec["detail"],
                                       rec["detail"])
 
-        if not self.s.vlm_enabled:
-            self.row_vlm.update_state("off", "小模型已关闭")
-        elif vlm["status"] == "ready":
-            if vlm["inference_status"] == "ok":
-                self.row_vlm.update_state("ok", f"推理正常 · {vlm['last_ms']} ms",
-                                          f"最近一次视觉推理成功\n{vlm['url']}")
-            elif vlm["inference_status"] == "error":
-                self.row_vlm.update_state("bad", "已连接 · 推理失败", vlm["inference_detail"])
-            else:
-                self.row_vlm.update_state("warn", "已连接 · 正在验证推理", vlm["url"])
-        elif vlm["status"] in ("unreachable", "connecting"):
-            detail = "服务未就绪 · 查看日志" if vlm["status"] == "unreachable" else "正在连接"
-            self.row_vlm.update_state("warn", detail, f"{vlm['detail']}\n{vlm['url']}")
-        else:
-            self.row_vlm.update_state("warn", "等待启动")
+        self._refresh_vlm(vlm)
 
         active = cap["status"] in ("starting", "running")
         paused = active and pl["paused"]
@@ -236,6 +223,37 @@ class MainWindow(QWidget):
             self._last_agent_result = result
             label = "Agent 已处理" if result["status"] == "done" else "Agent 处理失败"
             self._reply(f"{label} · {result['summary']}")
+
+    def _refresh_vlm(self, vlm: dict) -> None:
+        owner = "分流关闭"
+        diagnostic = ""
+        if not self.s.vlm_enabled:
+            level, title = "off", "小模型已关闭"
+        else:
+            owner = {
+                "bundled": "随附模型 · 由 LiveWatch 启停",
+                "external": "现有服务 · 由服务端管理",
+            }.get(vlm["service_source"], "正在确认服务来源")
+            diagnostic = vlm["detail"]
+            if vlm["status"] == "ready" and vlm["inference_status"] == "ok":
+                level, title = "ok", f"推理正常 · {vlm['last_ms']} ms"
+                diagnostic = "最近一次视觉推理成功"
+            elif vlm["status"] == "ready" and vlm["inference_status"] == "error":
+                level, title = "bad", "已连接 · 推理失败"
+                diagnostic = vlm["inference_detail"]
+            elif vlm["status"] == "ready":
+                level, title = "warn", "已连接 · 正在验证推理"
+            elif vlm["service_error"]:
+                level, title = "bad", "随附模型启动失败"
+                diagnostic = vlm["service_error"]
+            else:
+                level = "warn"
+                title = {"unreachable": "服务未就绪", "connecting": "正在连接"}.get(vlm["status"], "等待启动")
+        tooltip = "\n".join(part for part in (diagnostic, vlm["url"] if self.s.vlm_enabled else "") if part)
+        self.row_vlm.update_state(level, title, tooltip)
+        self.controls.vlm_status.setText(f"{title} · {diagnostic}" if diagnostic and level != "ok" else title)
+        self.controls.vlm_status.setToolTip(tooltip)
+        self.controls.vlm_owner.setText(owner)
 
     def _refresh_preview(self, cap: dict, pipeline: dict) -> None:
         mode = cap["status"]

@@ -8,7 +8,7 @@ LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成�
 
 1. 在 Windows x64 上打开便携包目录，例如 `D:\LiveWatch`，双击 `LiveWatch.exe`（也可使用 `Start-LiveWatch.cmd`）。EXE 是便携目录的启动器，需与 `runtime/`、`run.pyw` 和其他资源一起保留。启动后按需手动开始采集。
 2. 在「采集」选择桌面或 OBS 虚拟摄像头，设置画质和帧率并保存。使用 OBS 时，先在 OBS 启动虚拟摄像头。
-3. 使用视觉分流时在「小模型」页启用，默认接入本机 `http://127.0.0.1:9931`。使用语音时在「Agent」页启用「麦克风唤醒与中文离线转录」，默认唤醒词为「小助手」。
+3. 在「视频小模型」启用视觉分流并查看服务状态，默认接入 `http://127.0.0.1:9931`。在「Agent」可启用语音唤醒与离线转录、选择音源和常驻转录模型。默认唤醒词为「小助手」，可用 `/` 分隔多个词，也可录音登记读法。独立的声学模型先检测唤醒词，命中后才转录。 [语音设置](docs/ASSISTANT_USAGE.md#语音唤醒与音源选择)
 
 在任一已配齐资产的目录中可以运行 `Start-LiveWatch.cmd --check`，核对便携 Python、依赖与模型文件。
 
@@ -45,9 +45,11 @@ py -3.13 -m venv .venv
 | 功能 | 所需文件 | 来源 |
 |---|---|---|
 | FFmpeg 采集与录像 | `vendor/ffmpeg/ffmpeg.exe`，或在 `PATH` 中提供 `ffmpeg` | [FFmpeg Windows 构建](https://ffmpeg.org/download.html#build-windows) |
+| 按软件采集音频 | `vendor/process-audio.exe`，便携包已包含。[源码和构建命令](scripts/process_audio.cpp) | [Microsoft 进程回环文档](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) |
 | 本机视觉推理 | Windows x64 llama.cpp 构建解压到 `vendor/llama.cpp/`，保留 `llama-server.exe` 和随附 DLL | [llama.cpp 构建](https://github.com/ggml-org/llama.cpp/releases) |
 | 随附视觉模型 | `models/LFM3-VL-2B-GGUF/LFM3-VL-2B-Q4_K_M.gguf` 及同目录 `mmproj-LFM3-VL-2B-Q8_0.gguf` | [Liquid AI 模型](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF/tree/main) |
 | 中文离线转录 | `models/Zipformer-CTC-Small-ZH-INT8/model.int8.onnx` 及同目录 `tokens.txt` | [中文模型文件](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16/tree/220fccc) |
+| 离线声学唤醒 | `models/Zipformer-KWS-ZH-EN/` 内的三个 ONNX 文件、`tokens.txt` 和 `en.phone` | [模型文件与校验值](models/Zipformer-KWS-ZH-EN/README.md) |
 
 运行测试可用 `.venv` 的 Python，或便携目录的 `runtime/python/python.exe`。测试使用本机回环接口。
 

@@ -53,6 +53,7 @@ class Session:
         self.pipeline: Pipeline | None = None
         self.vlm: Vlm | None = None
         self.voice = VoiceInput(state)
+        self._enrolling_voice = False
         self._vlm_connection: object | None = None
         self._run: _CaptureRun | None = None
         self._lifecycle = threading.RLock()
@@ -60,6 +61,7 @@ class Session:
         self._maintenance = threading.Lock()
         self._next_cleanup = 0.0
         self._closed = False
+        self.voice.set_asr_resident(settings.voice_asr_resident)
 
     @property
     def source(self):
@@ -142,6 +144,7 @@ class Session:
         with self._lifecycle:
             self._closed = True
             self._stop_locked()
+            self.voice.set_asr_resident(False)
             self._assistant.stop()
 
     def _stop_locked(self) -> None:
@@ -166,6 +169,7 @@ class Session:
                 return
             if new_settings is not None:
                 self.settings = new_settings
+                self.voice.set_asr_resident(new_settings.voice_asr_resident)
                 self._apply_vlm_locked()
             paused = self.paused
             self._stop_locked()
@@ -178,6 +182,7 @@ class Session:
             previous = self.settings
             old_input = self._capture_size(), self._capture_fps()
             self.settings = settings
+            self.voice.set_asr_resident(settings.voice_asr_resident)
 
             if (previous.vlm_enabled, previous.vlm_url, previous.vlm_model) != (
                 settings.vlm_enabled, settings.vlm_url, settings.vlm_model
@@ -198,8 +203,10 @@ class Session:
                 self.restart()
                 return
 
-            if (previous.voice_enabled, previous.voice_device, previous.voice_wake_word) != (
-                settings.voice_enabled, settings.voice_device, settings.voice_wake_word
+            if (previous.voice_enabled, previous.voice_source, previous.voice_device,
+                previous.voice_application, previous.voice_wake_word, previous.voice_wake_recordings) != (
+                settings.voice_enabled, settings.voice_source, settings.voice_device,
+                settings.voice_application, settings.voice_wake_word, settings.voice_wake_recordings
             ):
                 self._apply_voice()
 
@@ -320,7 +327,10 @@ class Session:
             if self._closed or client is not self.vlm:
                 return
             status = "ready" if ready else "unreachable"
-            if self.state.snapshot()["vlm"]["status"] == status:
+            current = self.state.snapshot()["vlm"]
+            if ready and current["service_error"]:
+                self.state.set_vlm(service_source="external", service_error="")
+            if current["status"] == status:
                 return
             connection = object() if ready else None
             self._vlm_connection = connection
@@ -407,11 +417,19 @@ class Session:
     def _apply_voice(self) -> None:
         settings = self.settings
         run = self._run
-        if settings.voice_enabled and run is not None and not run.finished.is_set():
+        if settings.voice_enabled and not self._enrolling_voice and run is not None and not run.finished.is_set():
+            application = settings.voice_application if settings.voice_source == 'application' else None
             self.voice.start(settings.voice_device, settings.voice_wake_word,
-                             partial(self._on_voice_question, run))
+                             partial(self._on_voice_question, run), application=application,
+                             system=settings.voice_source == 'system', recordings=settings.voice_wake_recordings)
         else:
             self.voice.stop()
+
+    def set_voice_enrollment(self, active: bool) -> None:
+        with self._lifecycle:
+            if not self._closed:
+                self._enrolling_voice = active
+                self._apply_voice()
 
     def _on_voice_question(self, run: _CaptureRun, voice_run, question: str) -> None:
         with self._lifecycle:

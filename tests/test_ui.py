@@ -75,6 +75,33 @@ class MainWindowTests(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_settings_report_model_state_and_save_asr_residency(self):
+        app = QApplication.instance() or QApplication([])
+        settings = Settings(mcp_enabled=False, cold_backup=False, vlm_enabled=True)
+        state = AppState()
+        session = Session(settings, state)
+        self.addCleanup(session.close)
+        with patch('dsh_live_watch.ui.main_window.save_settings'), \
+                patch('dsh_live_watch.sources.voice.MandarinTranscriber'):
+            window = MainWindow(settings, session, state)
+            try:
+                state.set_vlm(status='ready', inference_status='ok', last_ms=123, service_source='bundled')
+                window._refresh()
+                self.assertEqual(window.controls.vlm_status.text(), '推理正常 · 123 ms')
+                self.assertIn('由 LiveWatch 启停', window.controls.vlm_owner.text())
+                window.controls.asr_resident.setChecked(True)
+                window.btn_apply.click()
+                until = time.monotonic() + 2
+                while (not window.btn_apply.isEnabled() or state.snapshot()['voice']['asr_status'] != 'ready') \
+                        and time.monotonic() < until:
+                    app.processEvents()
+                    time.sleep(0.01)
+                window._refresh()
+                self.assertTrue(session.settings.voice_asr_resident)
+                self.assertEqual(window.controls.asr_status.text(), '已加载 · 常驻')
+            finally:
+                window.close()
+
     def test_manual_start_reports_capture_failure_and_allows_retry(self):
         app = QApplication.instance() or QApplication([])
         settings = Settings(source='file', file_path='', cold_backup=False)
@@ -95,5 +122,27 @@ class MainWindowTests(unittest.TestCase):
                 self.assertTrue(window.btn_apply.isEnabled())
                 self.assertEqual(state.snapshot()['capture']['status'], 'error')
                 self.assertEqual(window.btn_capture.text(), '开始采集')
+            finally:
+                window.close()
+
+    def test_settings_report_external_model_after_bundled_startup_failure(self):
+        app = QApplication.instance() or QApplication([])
+        settings = Settings(mcp_enabled=False, cold_backup=False, vlm_enabled=True)
+        state = AppState()
+        session = Session(settings, state)
+        self.addCleanup(session.close)
+        session.apply_vlm()
+        state.set_vlm(service_source='bundled', service_error='缺少模型组件')
+        with patch('dsh_live_watch.ui.main_window.save_settings'):
+            window = MainWindow(settings, session, state)
+            try:
+                self.assertEqual(window.controls.vlm_status.text(), '随附模型启动失败 · 缺少模型组件')
+                with patch.object(session.vlm, 'health', return_value=True), \
+                        patch.object(session.vlm, 'check_inference', return_value=True):
+                    session.refresh_vlm_health()
+                window._refresh()
+                self.assertTrue(window.controls.vlm_status.text().startswith('推理正常'))
+                self.assertEqual(state.snapshot()['vlm']['service_error'], '')
+                self.assertEqual(state.snapshot()['vlm']['service_source'], 'external')
             finally:
                 window.close()

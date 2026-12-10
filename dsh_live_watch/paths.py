@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FFMPEG = ROOT / "vendor" / "ffmpeg" / "ffmpeg.exe"
+PROCESS_AUDIO = ROOT / "vendor" / "process-audio.exe"
 LLAMA_SERVER = ROOT / "vendor" / "llama.cpp" / "llama-server.exe"
 MODELS_DIR = ROOT / "models"
 PRESETS_DIR = ROOT / "presets"

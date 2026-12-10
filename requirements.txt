@@ -4,3 +4,4 @@ pillow
 PySide6-Essentials
 shiboken6
 sherpa-onnx==2.0.0
+pypinyin==0.55.0

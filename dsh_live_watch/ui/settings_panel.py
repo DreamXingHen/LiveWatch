@@ -2,22 +2,27 @@
 
 from dataclasses import replace
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QWidget,
+    QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QWidget,
 )
 
-from ..config import RESOLUTIONS, Settings
+from ..config import RESOLUTIONS, Settings, parse_voice_wake_words
+from ..sources.voice import audio_applications, audio_devices
+from ..sources.wake_words import keyword_tokens
 from ..sources.vlm import Vlm
+from .wake_recording import WakeRecordingDialog
 
 SOURCE_NAMES = {"desktop": "桌面", "obs": "OBS 虚拟摄像头", "file": "原始视频文件"}
 
 
 class SettingsPanel(QTabWidget):
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, on_voice_enrollment=None):
         super().__init__()
+        self.on_voice_enrollment = on_voice_enrollment
         self.setObjectName("settingsTabs")
         self.source = QComboBox()
         for value, label in SOURCE_NAMES.items():
@@ -65,18 +70,22 @@ class SettingsPanel(QTabWidget):
         recording.addRow("保留期限", self.retention)
         recording.addRow(self._note("录像以 H.264 / MKV 分段保存，可按事件和时间回查。暂停观察时录像继续。"))
 
-        self.vlm = QCheckBox("启用本地小模型分流")
+        self.vlm = QCheckBox("启用视频小模型分流")
         self.vlm.setChecked(settings.vlm_enabled)
         self.url = QLineEdit(settings.vlm_url)
         self.model = QLineEdit(settings.vlm_model)
         self.wake = self._spin(settings.wake_interval_sec, 0, 86400, " 秒")
         self.wake.setSpecialValueText("自动")
-        vlm = self._tab("小模型")
+        self.vlm_status = self._note("")
+        self.vlm_owner = self._note("")
+        vlm = self._tab("视频小模型")
         vlm.addRow(self.vlm)
+        vlm.addRow("运行状态", self.vlm_status)
+        vlm.addRow("服务管理", self.vlm_owner)
         vlm.addRow("服务地址", self.url)
         vlm.addRow("模型标识", self.model)
         vlm.addRow("概览间隔", self.wake)
-        vlm.addRow(self._note("默认地址 127.0.0.1:9931 会自动启动随附模型。自定义地址连接已有的本机模型服务。"))
+        vlm.addRow(self._note("默认地址无现有服务时，LiveWatch 自动启动随附模型。停止采集后模型仍运行，关闭分流或退出时会停止。"))
 
         self.mcp = QCheckBox("启用 Agent 接口（MCP）")
         self.mcp.setChecked(settings.mcp_enabled)
@@ -88,21 +97,56 @@ class SettingsPanel(QTabWidget):
         mcp.addRow("监听端口", self.port)
         mcp.addRow("接入地址", self.endpoint)
         mcp.addRow(self._note("在 Agent 宿主注册此地址。待办由接入的 Agent 领取和处理。"))
-        self.voice = QCheckBox("启用麦克风唤醒与中文离线转录")
+        self.voice = QCheckBox("启用语音唤醒与中文离线转录")
         self.voice.setChecked(settings.voice_enabled)
-        self.voice_device = QLineEdit(settings.voice_device)
-        self.voice_device.setPlaceholderText("留空使用首个 DirectShow 麦克风")
+        self.asr_resident = QCheckBox("转录模型常驻")
+        self.asr_resident.setChecked(settings.voice_asr_resident)
+        self.asr_resident.setToolTip("后台加载转录模型，停止采集时仍保留。唤醒后才转录。")
+        self.asr_status = self._note("")
+        self.voice_source = QComboBox()
+        self.voice_source.addItem("录音设备（麦克风或虚拟线路）", "device")
+        self.voice_source.addItem("软件播放的声音", "application")
+        self.voice_source.addItem("所有系统播放声音", "system")
+        self.voice_source.setCurrentIndex(self.voice_source.findData(settings.voice_source))
+        self.voice_device = self._voice_selector(settings.voice_device, "留空使用首个录音设备")
+        self.voice_application = self._voice_selector(settings.voice_application, "选择正在运行的软件")
+        self.voice_targets = QStackedWidget()
+        self.voice_targets.addWidget(self.voice_device)
+        self.voice_targets.addWidget(self.voice_application)
+        self.voice_target = QWidget()
+        target_layout = QHBoxLayout(self.voice_target)
+        target_layout.setContentsMargins(0, 0, 0, 0)
+        target_layout.addWidget(self.voice_targets, 1)
+        refresh_voice = QPushButton("刷新列表")
+        refresh_voice.clicked.connect(self._refresh_voice_targets)
+        target_layout.addWidget(refresh_voice)
+        self.voice_hint = self._note("")
         self.voice_wake_word = QLineEdit(settings.voice_wake_word)
-        self.voice_wake_word.setMaxLength(40)
+        self.voice_wake_word.setPlaceholderText("例如 小助手/晓助手")
+        self.wake_recordings = dict(settings.voice_wake_recordings)
+        wake_row = QWidget()
+        wake_layout = QHBoxLayout(wake_row)
+        wake_layout.setContentsMargins(0, 0, 0, 0)
+        wake_layout.addWidget(self.voice_wake_word, 1)
+        enroll = QPushButton("录音登记…")
+        enroll.clicked.connect(self._record_wake_word)
+        wake_layout.addWidget(enroll)
         self.voice_status = self._note("")
         mcp.addRow(self.voice)
-        mcp.addRow("输入设备", self.voice_device)
-        mcp.addRow("唤醒词", self.voice_wake_word)
+        mcp.addRow(self.asr_resident)
+        mcp.addRow("转录模型状态", self.asr_status)
+        mcp.addRow("语音来源", self.voice_source)
+        mcp.addRow("录音设备或软件", self.voice_target)
+        self.voice_form = mcp
+        mcp.addRow(self.voice_hint)
+        mcp.addRow("唤醒词（用 / 分隔）", wake_row)
         mcp.addRow(self.voice_status)
         self.source.currentIndexChanged.connect(self._update_source)
         self.port.valueChanged.connect(self._update_endpoint)
+        self.voice_source.currentIndexChanged.connect(self._update_voice_source)
         self._update_source()
         self._update_endpoint()
+        self._update_voice_source()
 
     def _tab(self, name: str) -> QFormLayout:
         content = QWidget()
@@ -155,6 +199,43 @@ class SettingsPanel(QTabWidget):
     def _update_endpoint(self) -> None:
         self.endpoint.setText(f"http://127.0.0.1:{self.port.value()}/mcp")
 
+    @staticmethod
+    def _voice_selector(value: str, placeholder: str) -> QComboBox:
+        field = QComboBox()
+        field.setEditable(True)
+        field.setInsertPolicy(QComboBox.NoInsert)
+        field.lineEdit().setPlaceholderText(placeholder)
+        field.setEditText(value)
+        return field
+
+    def _update_voice_source(self) -> None:
+        source = self.voice_source.currentData()
+        self.voice_form.setRowVisible(self.voice_target, source != "system")
+        self.voice_hint.setText("")
+        if source == "application":
+            self.voice_targets.setCurrentWidget(self.voice_application)
+            self._refresh_voice_targets()
+        elif source == "device":
+            self.voice_targets.setCurrentWidget(self.voice_device)
+        else:
+            self.voice_hint.setText("采集 Windows 播放的声音。麦克风可在「录音设备」中单独选择。")
+
+    def _refresh_voice_targets(self) -> None:
+        application = self.voice_source.currentData() == "application"
+        try:
+            options = audio_applications() if application else audio_devices()
+        except (OSError, RuntimeError, TimeoutExpired) as error:
+            self.voice_hint.setText(f"读取音源失败：{error}")
+            return
+        field = self.voice_targets.currentWidget()
+        selected = field.currentText()
+        field.clear()
+        if not application:
+            field.addItem("")
+        field.addItems(options)
+        field.setEditText(selected)
+        self.voice_hint.setText("" if options else "当前没有可用的音源。")
+
     def _pick_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择原始视频", self.file.text(),
                                               "原始视频 (*.rgb *.raw *.rgb24);;所有文件 (*)")
@@ -166,7 +247,26 @@ class SettingsPanel(QTabWidget):
         if path:
             self.directory.setText(path)
 
+    def _record_wake_word(self) -> None:
+        words = parse_voice_wake_words(self.voice_wake_word.text())
+        if not words:
+            self.voice_hint.setText("先填写要登记的唤醒词，用 / 分隔多个词。")
+            self.voice_wake_word.setFocus()
+            return
+        if self.on_voice_enrollment:
+            self.on_voice_enrollment(True)
+        try:
+            dialog = WakeRecordingDialog(words, self.wake_recordings, self.voice_device.currentText(), self)
+            if dialog.exec():
+                self.wake_recordings = dialog.recordings
+            dialog.deleteLater()
+        finally:
+            if self.on_voice_enrollment:
+                self.on_voice_enrollment(False)
+
     def read(self, previous: Settings) -> Settings:
+        wake_words = parse_voice_wake_words(self.voice_wake_word.text())
+        recordings = {word: self.wake_recordings[word] for word in wake_words if word in self.wake_recordings}
         settings = replace(previous, source=self.source.currentData(),
                            resolution=self.resolution.currentData(), fps=self.fps.value(),
                            file_path=self.file.text().strip(), cells=self.cells.value(),
@@ -177,10 +277,22 @@ class SettingsPanel(QTabWidget):
                            vlm_url=self.url.text().strip(), vlm_model=self.model.text().strip(),
                            wake_interval_sec=self.wake.value(), mcp_enabled=self.mcp.isChecked(),
                            port=self.port.value(), voice_enabled=self.voice.isChecked(),
-                           voice_device=self.voice_device.text().strip(),
-                           voice_wake_word=self.voice_wake_word.text().strip())
+                           voice_asr_resident=self.asr_resident.isChecked(),
+                           voice_source=self.voice_source.currentData(),
+                           voice_device=self.voice_device.currentText().strip(),
+                           voice_application=self.voice_application.currentText().strip(),
+                           voice_wake_word="/".join(wake_words), voice_wake_recordings=recordings)
         if settings.voice_enabled and not settings.voice_wake_word:
             raise ValueError("请填写语音唤醒词")
+        if settings.voice_enabled:
+            for word in wake_words:
+                if word not in recordings:
+                    try:
+                        keyword_tokens(word)
+                    except (OSError, ImportError) as error:
+                        raise ValueError(f"离线唤醒组件不可用：{error}") from error
+        if settings.voice_enabled and settings.voice_source == "application" and not settings.voice_application:
+            raise ValueError("请选择要收听的软件")
         if settings.source == "file":
             path = Path(settings.file_path)
             if not path.is_file():

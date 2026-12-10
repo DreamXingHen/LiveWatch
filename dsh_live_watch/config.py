@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from tempfile import NamedTemporaryFile
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from pathlib import Path
 
 # 分辨率名 → 采集尺寸（1080p 是底限之上的默认；native 按显示器物理分辨率）
@@ -21,6 +21,11 @@ RESOLUTIONS = {
 
 def _root() -> Path:
     return Path(__file__).resolve().parent.parent
+
+
+def parse_voice_wake_words(value: str) -> tuple[str, ...]:
+    words = (word.strip() for word in value.replace("／", "/").split("/"))
+    return tuple(dict.fromkeys(word for word in words if word))
 
 
 @dataclass
@@ -41,8 +46,12 @@ class Settings:
     port: int = 8791
     mcp_enabled: bool = True
     voice_enabled: bool = False
+    voice_asr_resident: bool = False
+    voice_source: str = "device"
     voice_device: str = ""
+    voice_application: str = ""
     voice_wake_word: str = "小助手"
+    voice_wake_recordings: dict[str, list[dict]] = field(default_factory=dict)
     # —— 冷备 ——
     cold_backup: bool = True
     cold_backup_dir: str = ""        # 空 = <项目>/recordings
@@ -120,10 +129,19 @@ class Settings:
             self.vlm_model = Settings().vlm_model
         if not isinstance(self.voice_device, str):
             self.voice_device = ""
-        if not isinstance(self.voice_wake_word, str) or not self.voice_wake_word.strip():
-            self.voice_wake_word = Settings().voice_wake_word
-        self.voice_wake_word = self.voice_wake_word.strip()[:40]
+        if self.voice_source not in ("device", "application", "system"):
+            self.voice_source = "device"
+        if not isinstance(self.voice_application, str):
+            self.voice_application = ""
+        self.voice_application = self.voice_application.strip()
+        words = parse_voice_wake_words(self.voice_wake_word) if isinstance(self.voice_wake_word, str) else ()
+        self.voice_wake_word = "/".join(words) or Settings().voice_wake_word
+        self.voice_wake_recordings = {
+            word: samples for word, samples in self.voice_wake_recordings.items()
+            if word in words and isinstance(samples, list) and all(isinstance(sample, dict) for sample in samples)
+        } if isinstance(self.voice_wake_recordings, dict) else {}
         self.voice_enabled = self.voice_enabled is True
+        self.voice_asr_resident = self.voice_asr_resident is True
         return self
 
     @classmethod
