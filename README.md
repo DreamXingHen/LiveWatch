@@ -1,5 +1,7 @@
 # LiveWatch
 
+首选[下载 Windows x64 便携版](https://github.com/DreamXingHen/LiveWatch/releases/latest)。在 Assets 中选 LiveWatch-Windows-x64-Portable.zip，完整解压后运行 LiveWatch.exe。Code → Download ZIP 和 Source code 只提供源码，不含完整运行环境。
+
 LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成故事板和本地录像。随附视觉模型可以保持安静、在窗口提示，或把值得进一步处理的事件交给 Agent。也可以启用本机中文转录和语音唤醒。
 
 [双电脑陪伴助手设置](docs/TWO_PC.md) · [使用说明](docs/ASSISTANT_USAGE.md) · [LiveWatch Skill](.agents/skills/dsh-live-watch/SKILL.md) · [DSH 唤醒插件](dsh-plugin-livewatch-wake/README.md)
