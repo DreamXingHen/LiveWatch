@@ -26,9 +26,12 @@ def _fatal(exc_type, exc, tb):
         path = "(日志写入失败)"
     try:
         import ctypes
+        hint = ""
+        if "database" in str(exc).lower() or isinstance(exc, PermissionError):
+            hint = "\n请用 Start-LiveWatch.cmd --check 检查数据目录写入权限。若脚本正常，请检查 EXE 启动权限。"
         ctypes.windll.user32.MessageBoxW(
             None,
-            "启动失败：\n%s: %s\n\n完整堆栈：\n%s" % (exc_type.__name__, exc, path),
+            "启动失败：\n%s: %s\n\n完整堆栈：\n%s" % (exc_type.__name__, exc, path) + hint,
             "dsh-live-watch", 0x10,
         )
     except Exception:

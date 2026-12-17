@@ -46,6 +46,7 @@ class App:
         self.start_mcp()
         self.local_model.apply(self.s.vlm_enabled, self.s.vlm_url)
         self.session.apply_vlm()
+        self.session.start_independent_voice()
         threading.Thread(target=self._monitor_model, name="model-health", daemon=True).start()
 
     def _monitor_model(self) -> None:

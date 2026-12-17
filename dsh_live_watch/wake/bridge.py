@@ -177,7 +177,7 @@ class WakeBridge:
         if len(self._window) >= self.max_per_hour:
             return False, "超每小时上限"
         last = self._last_by_kind.get(kind, 0.0)
-        if kind and now - last < self.cooldown_sec:
+        if kind and kind != "question" and now - last < self.cooldown_sec:
             return False, "同类冷却中"
         return True, ""
 
@@ -248,6 +248,11 @@ class WakeBridge:
     def _build_prompt(self, task):
         event = task.get("event") or {}
         event_id = task.get("event_id") or event.get("event_id") or ""
+        if event.get("question"):
+            context = ("这是纯语音问题，没有随附画面。" if event.get("source") == "voice" else
+                       f"可用 watch_review 按事件 ID {event_id} 回查当时的画面。" if self.vision_model else
+                       "当前会话不支持图片，请按已有信息回答。")
+            return f"请简短回应用户的问题。{context}\n用户问题：{event['question']}"
         summary = event.get("summary") or event.get("reason") or "（无摘要）"
         note = event.get("note") or ""
         salience = event.get("salience", event.get("importance", "?"))

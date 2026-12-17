@@ -65,9 +65,10 @@ class UtteranceBuffer:
 class WakeGate:
     """Spot a wake word, then collect one command from the same PCM stream."""
 
-    def __init__(self, words, recordings):
+    def __init__(self, words, recordings, threshold=.25):
+        self.vad = None
         text_words = tuple(word for word in words if word not in recordings)
-        self.phonetic = PhoneticWakeWords(text_words) if text_words else None
+        self.phonetic = PhoneticWakeWords(text_words, threshold=threshold) if text_words else None
         self.recorded = RecordedWakeWords(recordings) if recordings else None
         self.recent = deque(maxlen=10)
         self.position = 0
@@ -127,7 +128,7 @@ class WakeGate:
             word, end = self._listen(block)
             if word is None:
                 return None, None, expired
-            self.command = UtteranceBuffer()
+            self.command = self.vad.reset() if self.vad else UtteranceBuffer()
             self.command_deadline = self.position + RATE * 5
             rewind = max(0, self.position - end) * 2
             if rewind:
@@ -174,6 +175,11 @@ class _VoiceRun:
     application: str | None = None
     system: bool = False
     recordings: dict = field(default_factory=dict)
+    options: dict = field(default_factory=dict)
+    context: object = None
+    snapshot: object = None
+    verifier: object = None
+    detector: str = '音量断句'
     clips: deque = field(default_factory=lambda: deque(maxlen=2))
     process: subprocess.Popen | None = None
     transcriber: Future[MandarinTranscriber] | None = None
@@ -242,11 +248,11 @@ class VoiceInput:
         self.state.set_voice_asr(status, detail, self._resident_enabled)
 
     def start(self, device: str, wake_word: str, on_question, *, application: str | None = None,
-              system: bool = False, recordings: dict | None = None) -> None:
+              system: bool = False, recordings: dict | None = None, snapshot=None, **options) -> None:
         self.stop()
         words = parse_voice_wake_words(wake_word)
         chosen = {word: samples for word, samples in (recordings or {}).items() if word in words}
-        run = _VoiceRun(words, application, system, chosen)
+        run = _VoiceRun(words, application, system, chosen, options=options, snapshot=snapshot)
         with self._ready:
             self._run = run
             self.state.set_voice('starting', '正在加载离线唤醒检测')
@@ -269,7 +275,17 @@ class VoiceInput:
 
     def _recognize(self, run: _VoiceRun, device: str, on_question) -> None:
         try:
-            gate = WakeGate(run.wake_words, run.recordings)
+            from .speech_filter import Speaker, SpeechBuffer, VAD_PATH
+            gate = WakeGate(run.wake_words, run.recordings, run.options.get('threshold', .25))
+            if run.options.get('vad') or run.options.get('verify'):
+                if VAD_PATH.exists() or run.options.get('verify'):
+                    gate.vad = SpeechBuffer()
+                    run.detector = '人声断句'
+                else:
+                    self.state.log('未安装 Silero，使用音量断句', 'warn')
+            if run.options.get('verify'):
+                run.verifier = Speaker(run.options.get('profile', []))
+                run.detector += ' · 声纹筛选'
         except Exception as error:
             self._fail(run, 'error', f'离线唤醒启动失败：{error}')
             return
@@ -285,9 +301,24 @@ class VoiceInput:
                 self._ready.wait_for(lambda: self._run is not run or run.clips)
                 if self._run is not run:
                     return
-                recorded_at, audio = run.clips.popleft()
+                recorded_at, audio, *contexts = run.clips.popleft()
                 if time.monotonic() - recorded_at > 6:
                     continue
+            identity = ''
+            if run.verifier:
+                try:
+                    score = run.verifier.score(audio)
+                    identity = f'声纹相似度 {score:.2f} · '
+                    if not score >= run.options['similarity']:
+                        raise ValueError('与登记人不匹配')
+                except Exception as error:
+                    with self._ready:
+                        if self._run is run:
+                            self.state.set_voice('listening', f'{identity}已忽略 · {error}')
+                    continue
+            with self._ready:
+                if self._run is not run:
+                    return
                 request = self._ensure_transcriber_locked(self._resident or run.transcriber)
                 run.transcriber = request
                 if self._resident_enabled:
@@ -311,13 +342,16 @@ class VoiceInput:
             with self._ready:
                 if self._run is not run:
                     return
-                self.state.set_voice('listening', f'已识别：{question[:100]}' if question else self._listen_label(run))
-            if question:
+                prefix = '仅测试 · ' if run.options.get('test') else ''
+                self.state.set_voice('listening', prefix + identity + (
+                    f'已识别：{question[:100]}' if question else self._listen_label(run)))
+            if question and not run.options.get('test'):
+                run.context = contexts[0] if contexts else None
                 on_question(run, question)
 
     @staticmethod
     def _listen_label(run: _VoiceRun) -> str:
-        return f'离线监听 · 唤醒词「{" / ".join(run.wake_words)}」'
+        return f'{run.detector} · 唤醒词「{" / ".join(run.wake_words)}」'
 
     def _fail(self, run: _VoiceRun, status: str, detail: str) -> None:
         with self._ready:
@@ -329,6 +363,66 @@ class VoiceInput:
                 self.state.log(detail, 'warn')
 
     def _capture(self, run: _VoiceRun, device: str, gate: WakeGate) -> None:
+        try:
+            if run.options.get('track'):
+                from .remote_audio import blocks
+                self._feed(run, gate, 'Personal-TTS · ' + (
+                    '远端麦克风' if run.options['track'] == 'tts_mic' else '远端播放声'),
+                    blocks(lambda: self.is_current(run), run.options['track']))
+                return
+            while self.is_current(run):
+                try:
+                    self._process(run, device, gate)
+                    return
+                except RuntimeError as error:
+                    if not run.application or run.application.startswith('-') or ' [PID ' in run.application:
+                        raise
+                    with self._ready:
+                        if self._run is not run:
+                            return
+                        self.state.set_voice('waiting', f'等待软件恢复 · {error}')
+                        self._ready.wait_for(lambda: self._run is not run, 3)
+        except Exception as error:
+            self._fail(run, 'error', f'语音采集失败：{error}')
+
+    def _feed(self, run, gate, name, blocks):
+        connected = None
+        context = None
+        for block in blocks:
+            if not self.is_current(run):
+                return
+            if block is None:
+                if connected is not False:
+                    connected = False
+                    context = None
+                    gate.command = None
+                    gate.recent.clear()
+                    gate.pending.clear()
+                    gate._reset_listening()
+                    with self._ready:
+                        if self._run is run:
+                            self.state.set_voice('waiting', '等待 Personal-TTS 两端启用分轨并连接')
+                continue
+            word, wav, expired = gate.feed(block)
+            if word and run.snapshot:
+                context = run.snapshot()
+            if expired and not word:
+                context = None
+            with self._ready:
+                if self._run is not run:
+                    return
+                if not connected or expired:
+                    self.state.set_voice('listening', f'{self._listen_label(run)} · {name}')
+                    connected = True
+                if word:
+                    self.state.set_voice('listening', f'检测到「{word}」，请说出问题')
+                if wav is not None:
+                    pair = (context, run.snapshot()) if run.snapshot else None
+                    run.clips.append((time.monotonic(), wav, pair))
+                    context = None
+                    self._ready.notify_all()
+
+    def _process(self, run, device, gate):
         process = None
         try:
             if run.system:
@@ -354,28 +448,15 @@ class VoiceInput:
                 if self._run is not run:
                     return
                 process = run.process = spawn.popen(command, stderr=stderr, bufsize=BLOCK_BYTES)
-            first = True
-            while len(block := process.stdout.read(BLOCK_BYTES)) == BLOCK_BYTES:
-                wake_word, wav, expired = gate.feed(block)
-                with self._ready:
-                    if self._run is not run:
-                        return
-                    if first:
-                        self.state.set_voice('listening', f'{self._listen_label(run)} · {name}')
-                        first = False
-                    if wake_word:
-                        self.state.set_voice('listening', f'已唤醒「{wake_word}」，请说出问题')
-                    elif expired:
-                        self.state.set_voice('listening', self._listen_label(run))
-                    if wav is not None:
-                        run.clips.append((time.monotonic(), wav))
-                        self._ready.notify()
+            def blocks():
+                while len(block := process.stdout.read(BLOCK_BYTES)) == BLOCK_BYTES:
+                    yield block
+                yield None
+            self._feed(run, gate, name, blocks())
             if not self.is_current(run):
                 return
             detail = process.stderr.read().decode('utf-8', errors='replace').strip() if process.stderr else ''
             raise RuntimeError(f'{name} · {detail or "音源已停止或没有输出"}')
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
-            self._fail(run, 'error', f'语音采集失败：{error}')
         finally:
             if process is not None:
                 if process.poll() is None:

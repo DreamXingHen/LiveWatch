@@ -38,6 +38,7 @@ class _CaptureRun:
     recorder: Recorder | None = None
     reader: threading.Thread | None = None
     observer: threading.Thread | None = None
+    voice_frames: tuple = ()
     latest_sample: tuple[FrameRef, str | None] | None = None
 
 
@@ -52,6 +53,7 @@ class Session:
         self._assistant = Assistant(self.events, storage, on_error=state.log)
         self.pipeline: Pipeline | None = None
         self.vlm: Vlm | None = None
+        self._assistant.policy.mode = settings.reaction_mode
         self.voice = VoiceInput(state)
         self._enrolling_voice = False
         self._vlm_connection: object | None = None
@@ -79,7 +81,7 @@ class Session:
                 self._stop_locked()
                 self._start_locked()
 
-    def _start_locked(self, *, engine: str | None = None, paused: bool = False) -> None:
+    def _start_locked(self, *, engine: str | None = None, paused: bool = False, retry: bool = False) -> None:
         s = self.settings
         presets = self._preset_override
         if presets is None:
@@ -101,7 +103,8 @@ class Session:
                     engine = "ddagrab" if probe_ddagrab().get("ok") else "gdigrab"
                 else:
                     engine = s.source
-            source = CaptureSource(w, h, fps, source=s.source, engine=engine, file_path=s.file_path)
+            extra = dict(srt_port=s.srt_port, srt_secret=s.srt_secret) if s.source == "srt" else {}
+            source = CaptureSource(w, h, fps, source=s.source, engine=engine, file_path=s.file_path, **extra)
         except Exception as exc:
             self.state.set_capture(status="error", detail=f"采集失败：{exc}", engine=engine or "",
                                    width=w, height=h, fps=0, frames=0, last_frame_ts=0.0)
@@ -115,7 +118,10 @@ class Session:
                                width=w, height=h, fps=0, engine=source.engine,
                                frames=0, last_frame_ts=0.0)
         self.state.log(f"采集源启动：{s.source} / {source.engine} / {w}×{h}@{fps}")
-        self._start_recorder(run)
+        if s.cold_backup and (s.source == 'srt' or (s.source == 'obs' and retry)):
+            self.state.set_recorder(status="starting", detail="等待第一帧", path=None, bytes=0, gaps=0)
+        else:
+            self._start_recorder(run)
         if not source.source_is_file:
             run.observer = threading.Thread(target=self._observe_live, args=(run,),
                                             name="observation", daemon=True)
@@ -139,6 +145,8 @@ class Session:
     def stop(self) -> None:
         with self._lifecycle:
             self._stop_locked()
+            if self.settings.voice_independent:
+                self._apply_voice()
 
     def close(self) -> None:
         with self._lifecycle:
@@ -169,6 +177,7 @@ class Session:
                 return
             if new_settings is not None:
                 self.settings = new_settings
+                self._assistant.policy.mode = new_settings.reaction_mode
                 self.voice.set_asr_resident(new_settings.voice_asr_resident)
                 self._apply_vlm_locked()
             paused = self.paused
@@ -182,6 +191,7 @@ class Session:
             previous = self.settings
             old_input = self._capture_size(), self._capture_fps()
             self.settings = settings
+            self._assistant.policy.mode = settings.reaction_mode
             self.voice.set_asr_resident(settings.voice_asr_resident)
 
             if (previous.vlm_enabled, previous.vlm_url, previous.vlm_model) != (
@@ -193,21 +203,20 @@ class Session:
                 (previous.source, previous.resolution, previous.cells, previous.sheet_width) !=
                 (settings.source, settings.resolution, settings.cells, settings.sheet_width)
                 or old_input != (self._capture_size(), self._capture_fps())
+                or settings.source == "srt" and (previous.srt_port, previous.srt_secret) != (settings.srt_port, settings.srt_secret)
                 or settings.source == "file" and previous.file_path != settings.file_path
             )
             if self._run is None or self._run.finished.is_set():
                 if capture_changed:
                     self._stop_locked()
+                self._apply_voice()
                 return
             if capture_changed:
                 self.restart()
                 return
 
-            if (previous.voice_enabled, previous.voice_source, previous.voice_device,
-                previous.voice_application, previous.voice_wake_word, previous.voice_wake_recordings) != (
-                settings.voice_enabled, settings.voice_source, settings.voice_device,
-                settings.voice_application, settings.voice_wake_word, settings.voice_wake_recordings
-            ):
+            if any(getattr(previous, name) != getattr(settings, name) for name in vars(settings)
+                   if name.startswith('voice_') and name != 'voice_asr_resident'):
                 self._apply_voice()
 
             with self._observations:
@@ -414,16 +423,37 @@ class Session:
                           [("storyboard", image)] if image else [], request_id=uuid.uuid4().hex)
         return self._assistant.ask(obs)
 
+    def start_independent_voice(self):
+        with self._lifecycle:
+            if self.settings.voice_independent and not self._run:
+                self._apply_voice()
+
     def _apply_voice(self) -> None:
         settings = self.settings
         run = self._run
-        if settings.voice_enabled and not self._enrolling_voice and run is not None and not run.finished.is_set():
+        if run and run.finished.is_set():
+            run = None
+        if (not self._closed and settings.voice_enabled and not self._enrolling_voice
+                and (run is not None or settings.voice_independent)):
             application = settings.voice_application if settings.voice_source == 'application' else None
             self.voice.start(settings.voice_device, settings.voice_wake_word,
                              partial(self._on_voice_question, run), application=application,
-                             system=settings.voice_source == 'system', recordings=settings.voice_wake_recordings)
+                             system=settings.voice_source == 'system', recordings=settings.voice_wake_recordings,
+                             track=settings.voice_source if settings.voice_source.startswith('tts_') else None,
+                             vad=settings.voice_vad, verify=settings.voice_verify, profile=settings.voice_profile,
+                             similarity=settings.voice_similarity, threshold=settings.voice_threshold,
+                             test=settings.voice_test, snapshot=lambda: self._voice_frames(run))
         else:
             self.voice.stop()
+
+    @staticmethod
+    def _voice_frames(run):
+        if not run or run.pipeline.paused or run.finished.is_set():
+            return ()
+        frames = run.voice_frames
+        if not frames or time.monotonic_ns() - frames[-1][0].captured_monotonic_ns > 3_000_000_000:
+            return ()
+        return frames
 
     def set_voice_enrollment(self, active: bool) -> None:
         with self._lifecycle:
@@ -433,14 +463,49 @@ class Session:
 
     def _on_voice_question(self, run: _CaptureRun, voice_run, question: str) -> None:
         with self._lifecycle:
-            if (self._run is not run or run.finished.is_set() or not self.settings.mcp_enabled
+            if ((run is not None and (self._run is not run or run.finished.is_set())) or not self.settings.mcp_enabled
                     or not self.voice.is_current(voice_run)):
                 return
             try:
-                self.ask(question)
+                context = getattr(voice_run, 'context', None)
+                if context or run is None:
+                    self._ask_voice(question, context)
+                else:
+                    self.ask(question)
             except Exception as error:
                 self.state.set_voice('delivery_error', f'已转录，投递失败：{error}')
                 self.state.log(f'语音问题投递失败：{error}', 'warn')
+
+    def _ask_voice(self, question, context):
+        from io import BytesIO
+        from PIL import Image
+        wake, end = context or ((), ())
+        pictures = []
+        frames = list(wake)
+        if end and (not frames or end[-1][0] != frames[-1][0]):
+            frames.append(end[-1])
+        if frames:
+            ref, directory, _ = (wake or end)[-1]
+            tiles = []
+            for _, _, rgb in frames:
+                tile = Image.fromarray(rgb)
+                tile.thumbnail((1536 // len(frames), 720))
+                tiles.append(tile)
+            sheet = Image.new('RGB', (sum(tile.width for tile in tiles), max(tile.height for tile in tiles)))
+            x = 0
+            for tile in tiles:
+                sheet.paste(tile, (x, 0))
+                x += tile.width
+            output = BytesIO()
+            sheet.save(output, 'JPEG', quality=85)
+            pictures.append(('storyboard', output.getvalue()))
+        else:
+            ref = FrameRef(uuid.uuid4().hex, 'voice', 0, time.time(), time.monotonic_ns())
+            directory = None
+        meta = dict(kind='question', label='语音提问', question=question, archive_dir=directory,
+                    voice_source=self.settings.voice_source, speaker_verified=self.settings.voice_verify,
+                    frame_offsets_ms=[round((frame.captured_at - ref.captured_at) * 1000) for frame, _, _ in frames])
+        return self._assistant.ask(Observation(ref, meta, pictures, request_id=uuid.uuid4().hex))
 
     def review(self, *, event_id=None, utc_time=None, offset_sec=0.0, count=1):
         if event_id is not None:
@@ -465,6 +530,12 @@ class Session:
                 if run.stopped.is_set():
                     break
                 now, steady = time.time(), time.monotonic_ns()
+                if last_seq < 0 and run.name in ('obs', 'srt') and self.settings.cold_backup:
+                    with self._lifecycle:
+                        if run.stopped.is_set() or self._run is not run:
+                            return
+                        if run.recorder is None:
+                            self._start_recorder(run)
                 last_seq = seq
                 recorder = run.recorder
                 directory = None
@@ -472,6 +543,13 @@ class Session:
                     directory = str(getattr(recorder, "out_dir", self.settings.backup_dir))
                 ref = FrameRef(run.id, run.name, seq, now, steady)
                 run.latest_sample = (ref, directory)
+                if self.settings.voice_enabled and not run.pipeline.paused:
+                    previous = run.voice_frames
+                    if previous and now - previous[0][0].captured_at >= 1.5:
+                        previous = previous[-1:]
+                    run.voice_frames = previous[:1] + ((ref, directory, frame),)
+                else:
+                    run.voice_frames = ()
                 if run.source.source_is_file:
                     self._observe(run, (frame, ref, elapsed, directory))
                 elif next_observation is None or elapsed >= next_observation:
@@ -513,8 +591,11 @@ class Session:
             return
         detail = error or run.source.stderr_tail() or "采集已中断"
         if run.name == "obs":
-            detail = f"OBS 画面不可用。请在 OBS 启动虚拟摄像头后点「开始采集」。\n{detail}"
-        if run.source.engine == "ddagrab":
+            detail = f"正在等待 OBS 虚拟摄像头。\n{detail}"
+        if run.name in ('srt', 'obs'):
+            self.state.set_capture(status="starting", detail="画面源中断，2 秒后重连")
+            self.state.log(f"{run.name} 即将重连 · {detail}", "warn")
+        elif run.source.engine == "ddagrab":
             self.state.log("桌面复制中断，切换到 gdigrab", "warn")
         else:
             self.state.set_capture(status="error", detail=detail)
@@ -522,16 +603,23 @@ class Session:
         threading.Thread(target=self._finish_capture, args=(run,), daemon=True).start()
 
     def _finish_capture(self, run: _CaptureRun) -> None:
+        if run.name in ('obs', 'srt') and run.stopped.wait(2):
+            return
         with self._lifecycle:
             if self._run is not run or run.stopped.is_set():
                 return
             self.voice.stop()
-            if run.source.engine == "ddagrab":
+            if run.name in ('obs', 'srt'):
+                paused = self.paused
+                self._stop_locked()
+                self._start_locked(paused=paused, retry=True)
+            elif run.source.engine == "ddagrab":
                 paused = self.paused
                 self._stop_locked()
                 self._start_locked(engine="gdigrab", paused=paused)
             else:
                 self._stop_recorder(run)
+                self._apply_voice()
                 if self.settings.cold_backup and not run.source.source_is_file:
                     self.state.set_recorder(status="off", detail="采集已中断，录像已停止")
 

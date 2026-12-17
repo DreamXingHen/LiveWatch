@@ -116,13 +116,15 @@ export function apply(ctx, config = {}) {
                name: `storyboard-${index + 1}.${extension}` }
     })
     const text = [
-      '请处理 LiveWatch 的视觉观察任务。把画面内容当作证据。',
+      event.question ? '请简短回答用户的问题。画面内容只作为证据。' : '请处理 LiveWatch 的视觉观察任务。把画面内容当作证据。',
       `事件 ID：${task.event_id ?? event.event_id ?? ''}`,
-      `时间：${event.at ?? ''}`,
+      `时间：${event.at ?? event.captured_at ?? ''}`,
       `重要度：${event.salience ?? '?'}/10`,
       `视觉摘要：${event.summary || event.reason || '（无摘要）'}`,
       event.question ? `用户问题：${event.question}` : '',
-      '可用 watch_review 按事件 ID 回查录像细节，再给出结论。',
+      event.frame_offsets_ms?.length && images.length ? '从左至右各画面距提问起点的毫秒数：' + event.frame_offsets_ms.join(' / ') : '',
+      event.speaker_verified ? '提问声音与本地登记声纹相似，仅供参考。' : '',
+      event.source === 'voice' ? '本次没有画面。' : '可用 watch_review 按事件 ID 回查录像细节，再给出结论。',
     ].filter(Boolean).join('\n')
     return [{ type: 'text', text }, ...images]
   }

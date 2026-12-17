@@ -16,7 +16,7 @@ QWidget#statusCard { background: #1a2935; border: 1px solid #304553; border-radi
 QWidget#storyboardPreview { background: #0d151d; border: 1px solid #304553; border-radius: 8px; }
 QSplitter::handle { background: transparent; width: 12px; }
 QTabWidget::pane { background: #16222c; border: 1px solid #304553; border-radius: 6px; }
-QTabBar::tab { background: transparent; color: #b0c2d1; padding: 8px 14px; margin-right: 3px; }
+QTabBar::tab { background: #111a23; color: #b0c2d1; padding: 8px 8px; margin-right: 2px; }
 QTabBar::tab:selected { background: #263c46; color: #b6fae4; border-top: 2px solid #69d9b4; }
 QScrollArea { background: transparent; }
 QScrollArea > QWidget > QWidget { background: #16222c; }

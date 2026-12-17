@@ -31,7 +31,7 @@ def parse_voice_wake_words(value: str) -> tuple[str, ...]:
 @dataclass
 class Settings:
     # —— 采集 ——
-    source: str = "desktop"          # desktop | file | obs
+    source: str = "desktop"          # desktop | file | obs | srt
     resolution: str = "720p"         # 720p / 1080p / 1440p（1080p 与 720p 之间的可读性差异见 docs）
     fps: int = 10
     file_path: str = ""              # source == file 时用
@@ -45,6 +45,16 @@ class Settings:
     # —— MCP ——
     port: int = 8791
     mcp_enabled: bool = True
+    srt_port: int = 18930
+    srt_secret: str = ""
+    reaction_mode: str = 'auto'
+    voice_vad: bool = True
+    voice_verify: bool = False
+    voice_profile: list[float] = field(default_factory=list)
+    voice_similarity: float = .60
+    voice_threshold: float = .25
+    voice_test: bool = False
+    voice_independent: bool = False
     voice_enabled: bool = False
     voice_asr_resident: bool = False
     voice_source: str = "device"
@@ -102,7 +112,7 @@ class Settings:
 
         if self.resolution not in RESOLUTIONS:
             self.resolution = "720p"
-        if self.source not in ("desktop", "obs", "file"):
+        if self.source not in ("desktop", "obs", "file", "srt"):
             self.source = "desktop"
         _num("fps", 1, 30)
         _num("cells", 2, 20)
@@ -129,7 +139,7 @@ class Settings:
             self.vlm_model = Settings().vlm_model
         if not isinstance(self.voice_device, str):
             self.voice_device = ""
-        if self.voice_source not in ("device", "application", "system"):
+        if self.voice_source not in ("device", "application", "system", "tts_mic", "tts_playback"):
             self.voice_source = "device"
         if not isinstance(self.voice_application, str):
             self.voice_application = ""
@@ -140,6 +150,18 @@ class Settings:
             word: samples for word, samples in self.voice_wake_recordings.items()
             if word in words and isinstance(samples, list) and all(isinstance(sample, dict) for sample in samples)
         } if isinstance(self.voice_wake_recordings, dict) else {}
+        _num("srt_port", 1024, 65535)
+        if not isinstance(self.srt_secret, str):
+            self.srt_secret = ""
+        _num("voice_threshold", .1, .7, float)
+        _num("voice_similarity", .2, .9, float)
+        if self.reaction_mode not in ('auto', 'local', 'quiet'):
+            self.reaction_mode = 'auto'
+        for option in ('voice_vad', 'voice_test', 'voice_verify', 'voice_independent'):
+            setattr(self, option, getattr(self, option) is True)
+        if (not isinstance(self.voice_profile, list) or len(self.voice_profile) != 192
+                or any(type(n) not in (int, float) or not -1 <= n <= 1 for n in self.voice_profile)):
+            self.voice_profile = []
         self.voice_enabled = self.voice_enabled is True
         self.voice_asr_resident = self.voice_asr_resident is True
         return self

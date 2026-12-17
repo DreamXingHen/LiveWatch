@@ -46,6 +46,28 @@ def main() -> int:
     if not callable(getattr(sherpa_onnx, "KeywordSpotter", None)):
         print("sherpa-onnx does not support keyword spotting.", file=sys.stderr)
         return 1
+    import sqlite3
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+    try:
+        data = ROOT / "data"
+        data.mkdir(exist_ok=True)
+        with TemporaryDirectory(dir=data, prefix="check-") as tmp:
+            with closing(sqlite3.connect(Path(tmp) / "probe.db")) as db:
+                if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                    raise sqlite3.OperationalError("WAL not available")
+                db.execute("CREATE TABLE probe (id INTEGER)")
+        print("SQLite data directory / WAL: OK")
+    except (OSError, sqlite3.Error) as error:
+        print(f"Data directory not writable: {error}", file=sys.stderr)
+        return 1
+    from dsh_live_watch.sources.speech_filter import VAD_PATH, SPEAKER_PATH, SpeechBuffer, Speaker
+    for path, check in ((VAD_PATH, SpeechBuffer), (SPEAKER_PATH, Speaker)):
+        if path.is_file():
+            check()
+            print(f"{path.name}: OK")
+        else:
+            print(f"Optional speech model missing: {path.name}")
     keyword_tokens("小助手")
     print("FFmpeg, Windows process audio, llama-server, KWS, transcription and vision models: OK")
     return 0

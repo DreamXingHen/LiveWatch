@@ -64,7 +64,7 @@ class WakeMatch:
 
 
 class PhoneticWakeWords:
-    def __init__(self, words: tuple[str, ...], directory: Path = MODEL_DIR):
+    def __init__(self, words: tuple[str, ...], directory: Path = MODEL_DIR, threshold=.25):
         from sherpa_onnx import KeywordSpotter
 
         pronunciations = {}
@@ -79,7 +79,7 @@ class PhoneticWakeWords:
                                           encoder=str(directory / 'encoder.onnx'),
                                           decoder=str(directory / 'decoder.onnx'),
                                           joiner=str(directory / 'joiner.onnx'),
-                                          keywords_file=str(keywords), num_threads=1)
+                                          keywords_file=str(keywords), keywords_threshold=threshold, num_threads=1)
         self.reset()
 
     def reset(self):

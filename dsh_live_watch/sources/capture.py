@@ -43,7 +43,8 @@ class CaptureSource:
     """一个常驻 ffmpeg 管道（或文件读取器）。frames() 是迭代器，stop() 收尾。"""
 
     def __init__(self, w: int, h: int, fps: int, source: str = "desktop",
-                 file_path: str = "", engine: str = "gdigrab"):
+                 file_path: str = "", engine: str = "gdigrab", srt_port=18930, srt_secret=""):
+        self._secret = srt_secret if source == "srt" else ""
         self.w, self.h, self.fps = w, h, fps
         self.engine = engine if source == "desktop" else source
         self.frame_bytes = w * h * 3
@@ -66,7 +67,16 @@ class CaptureSource:
                 raise RuntimeError(f"文件太小或分辨率不匹配（需要 {w}×{h} 的 rawvideo）")
         else:
             args = [ffmpeg_path(), "-hide_banner", "-loglevel", "error"]
-            if source == "obs":
+            if source == "srt":
+                import re
+                if srt_secret and not re.fullmatch(r'[a-zA-Z0-9_-]{10,79}', srt_secret):
+                    raise ValueError("SRT 密码请使用 10–79 位字母、数字、下划线或短横线")
+                url = f"srt://0.0.0.0:{int(srt_port)}?mode=listener&latency=150000"
+                if srt_secret:
+                    url += f"&passphrase={srt_secret}&pbkeylen=16"
+                args += ["-f", "mpegts", "-analyzeduration", "500000", "-probesize", "524288",
+                         "-i", url, "-an", "-sn", "-vf", f"fps={fps},scale={w}:{h}:flags=area"]
+            elif source == "obs":
                 args += ["-f", "dshow", "-i", "video=OBS Virtual Camera",
                          "-vf", f"fps={fps},scale={w}:{h}:flags=area"]
             else:
@@ -82,7 +92,7 @@ class CaptureSource:
             for line in iter(self._proc.stderr.readline, b""):
                 text = line.decode(errors="replace").strip()
                 if text:
-                    self._stderr_tail.append(text)
+                    self._stderr_tail.append(text.replace(self._secret, "***") if self._secret else text)
         except Exception:
             pass
 

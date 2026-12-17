@@ -42,6 +42,7 @@ REPLIES = {"error": "画面里出现了一个错误提示。", "success": "画�
 
 class RoutingPolicy:
     def __init__(self):
+        self.mode = "auto"
         self._recent: dict[tuple[str, str], float] = {}
         self._deep: deque[float] = deque()
 
@@ -56,9 +57,13 @@ class RoutingPolicy:
 
         key = (observation.metadata.get("process") or observation.frame.source, result.category)
         route, reason = result.action, result.reason
+        if self.mode == "quiet":
+            return Decision("silent", result.action, result.salience, result.summary, "只响应主动提问")
+        if self.mode == "local" and route == "deep":
+            route, reason = ("fast", "本地陪伴") if result.salience >= 7 else ("silent", "未达到提示阈值")
         if route == "deep" and result.salience < 7:
             route, reason = "silent", "未达到深入处理阈值"
-        elif route == "fast" and (result.salience < 5 or result.category not in REPLIES):
+        elif route == "fast" and (result.salience < 5 or (result.category not in REPLIES and not (self.mode == "local" and result.summary and result.salience >= 7))):
             route, reason = "silent", "没有适用的本地提示"
         if route != "silent" and key in self._recent:
             route, reason = "silent", "同类事件仍在冷却"
@@ -69,4 +74,5 @@ class RoutingPolicy:
         if route == "deep":
             self._deep.append(now)
         return Decision(route, result.action, result.salience, result.summary, reason,
-                        REPLIES[result.category] if route == "fast" else "")
+                        (result.summary[:36] if self.mode == "local" and result.summary else REPLIES[result.category])
+                        if route == "fast" else "")

@@ -1,6 +1,7 @@
 """Editable settings in the main window. The app applies a single snapshot."""
 
 from dataclasses import replace
+import re
 from pathlib import Path
 from subprocess import TimeoutExpired
 
@@ -16,7 +17,7 @@ from ..sources.wake_words import keyword_tokens
 from ..sources.vlm import Vlm
 from .wake_recording import WakeRecordingDialog
 
-SOURCE_NAMES = {"desktop": "桌面", "obs": "OBS 虚拟摄像头", "file": "原始视频文件"}
+SOURCE_NAMES = {"srt": "远端 OBS（SRT）", "desktop": "桌面", "obs": "OBS 虚拟摄像头", "file": "原始视频文件"}
 
 
 class SettingsPanel(QTabWidget):
@@ -44,9 +45,20 @@ class SettingsPanel(QTabWidget):
         self.file.setPlaceholderText("RGB24 原始视频")
         self.file_row = self._picker(self.file, self._pick_file)
         self.source_hint = self._note("")
+        self.source_hint.setTextFormat(Qt.PlainText)
+        self.source_hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
         capture = self._tab("采集")
         capture.addRow("画面来源", self.source)
         capture.addRow(self.source_hint)
+        self.capture_form = capture
+        self.srt_port = self._spin(settings.srt_port, 1024, 65535)
+        self.srt_secret = QLineEdit(settings.srt_secret)
+        self.srt_secret.setEchoMode(QLineEdit.Password)
+        self.srt_secret.setPlaceholderText('选填，10–79 位英文、数字、_ 或 -')
+        capture.addRow('SRT 端口', self.srt_port)
+        capture.addRow('SRT 密码', self.srt_secret)
+        self.srt_port.valueChanged.connect(self._update_source)
+        self.srt_secret.textChanged.connect(self._update_source)
         capture.addRow("回放文件", self.file_row)
         capture.addRow("画质", self.resolution)
         capture.addRow("观察帧率", self.fps)
@@ -80,6 +92,17 @@ class SettingsPanel(QTabWidget):
         self.vlm_owner = self._note("")
         vlm = self._tab("视频小模型")
         vlm.addRow(self.vlm)
+        self.reaction = QComboBox()
+        self.reaction.addItem('自动分流 · 重要画面交给 Agent', 'auto')
+        self.reaction.addItem('本地陪伴 · 只有提问交给 Agent', 'local')
+        self.reaction.addItem('安静 · 只回应提问', 'quiet')
+        self.reaction.setCurrentIndex(self.reaction.findData(settings.reaction_mode))
+        vlm.addRow('回应方式', self.reaction)
+        self.mode_hint = self._note("")
+        vlm.addRow(self.mode_hint)
+        self.reaction.currentIndexChanged.connect(self._update_reaction)
+        self.vlm.toggled.connect(self._update_reaction)
+        self._update_reaction()
         vlm.addRow("运行状态", self.vlm_status)
         vlm.addRow("服务管理", self.vlm_owner)
         vlm.addRow("服务地址", self.url)
@@ -97,6 +120,8 @@ class SettingsPanel(QTabWidget):
         mcp.addRow("监听端口", self.port)
         mcp.addRow("接入地址", self.endpoint)
         mcp.addRow(self._note("在 Agent 宿主注册此地址。待办由接入的 Agent 领取和处理。"))
+        mcp.addRow(self._note("语音来源、唤醒词、声纹和离线转录已移到「语音」页。回应方式在「视频小模型」页调整。"))
+        speech = self._tab("语音")
         self.voice = QCheckBox("启用语音唤醒与中文离线转录")
         self.voice.setChecked(settings.voice_enabled)
         self.asr_resident = QCheckBox("转录模型常驻")
@@ -107,6 +132,8 @@ class SettingsPanel(QTabWidget):
         self.voice_source.addItem("录音设备（麦克风或虚拟线路）", "device")
         self.voice_source.addItem("软件播放的声音", "application")
         self.voice_source.addItem("所有系统播放声音", "system")
+        self.voice_source.addItem("Personal-TTS · 远端麦克风", "tts_mic")
+        self.voice_source.addItem("Personal-TTS · 远端播放声", "tts_playback")
         self.voice_source.setCurrentIndex(self.voice_source.findData(settings.voice_source))
         self.voice_device = self._voice_selector(settings.voice_device, "留空使用首个录音设备")
         self.voice_application = self._voice_selector(settings.voice_application, "选择正在运行的软件")
@@ -132,15 +159,57 @@ class SettingsPanel(QTabWidget):
         enroll.clicked.connect(self._record_wake_word)
         wake_layout.addWidget(enroll)
         self.voice_status = self._note("")
-        mcp.addRow(self.voice)
-        mcp.addRow(self.asr_resident)
-        mcp.addRow("转录模型状态", self.asr_status)
-        mcp.addRow("语音来源", self.voice_source)
-        mcp.addRow("录音设备或软件", self.voice_target)
-        self.voice_form = mcp
-        mcp.addRow(self.voice_hint)
-        mcp.addRow("唤醒词（用 / 分隔）", wake_row)
-        mcp.addRow(self.voice_status)
+        self.voice_status.setTextFormat(Qt.PlainText)
+        speech.addRow(self.voice)
+        speech.addRow(self.voice_status)
+        speech.addRow("语音来源", self.voice_source)
+        speech.addRow(self.voice_target)
+        self.voice_form = speech
+        speech.addRow(self.voice_hint)
+        speech.addRow("唤醒词", wake_row)
+        speech.addRow(self._note("多个唤醒词用 / 分隔。录音登记使用本机录音设备。"))
+        self.profile = list(settings.voice_profile)
+        self.verify = QCheckBox('只接收我的声音')
+        self.verify.setChecked(settings.voice_verify)
+        self.vad = QCheckBox('人声检测断句')
+        self.vad.setChecked(settings.voice_vad)
+        self._vad_preference = settings.voice_vad
+        self.vad.toggled.connect(self._remember_vad)
+        self.independent = QCheckBox('没有画面也监听')
+        self.independent.setChecked(settings.voice_independent)
+        self.test_voice = QCheckBox('仅测试语音，不投递给 Agent')
+        self.test_voice.setChecked(settings.voice_test)
+        self.threshold = QDoubleSpinBox()
+        self.threshold.setRange(.1, .7)
+        self.threshold.setSingleStep(.05)
+        self.threshold.setValue(settings.voice_threshold)
+        self.similarity = QDoubleSpinBox()
+        self.similarity.setRange(.2, .9)
+        self.similarity.setSingleStep(.05)
+        self.similarity.setValue(settings.voice_similarity)
+        self.profile_button = QPushButton('重新登记我的声音' if self.profile else '登记我的声音')
+        self.profile_button.clicked.connect(self._enroll_speaker)
+        clear = QPushButton('清除声纹')
+        clear.clicked.connect(self._clear_speaker)
+        row = QHBoxLayout()
+        row.addWidget(self.profile_button)
+        row.addWidget(clear)
+        speech.addRow('文字唤醒阈值', self.threshold)
+        speech.addRow(self._note('数值越低越灵敏，已录音登记的唤醒词不受此值影响。'))
+        speech.addRow(self.test_voice)
+        speech.addRow(self.independent)
+        speech.addRow(self._note('启用无画面监听后，启动软件和停止采集后仍会监听。'))
+        speech.addRow(self.asr_resident)
+        speech.addRow('转录模型', self.asr_status)
+        speech.addRow(self.vad)
+        speech.addRow(self.verify)
+        speech.addRow(row)
+        speech.addRow('声纹阈值', self.similarity)
+        self.speaker_hint = self._note('')
+        speech.addRow(self.speaker_hint)
+        self.clear_profile = clear
+        self.verify.toggled.connect(self._update_speaker)
+        self._update_speaker()
         self.source.currentIndexChanged.connect(self._update_source)
         self.port.valueChanged.connect(self._update_endpoint)
         self.voice_source.currentIndexChanged.connect(self._update_voice_source)
@@ -152,7 +221,8 @@ class SettingsPanel(QTabWidget):
         content = QWidget()
         form = QFormLayout(content)
         form.setContentsMargins(16, 18, 16, 18)
-        form.setVerticalSpacing(13)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        form.setVerticalSpacing(11)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         area = QScrollArea()
         area.setFrameShape(QScrollArea.NoFrame)
@@ -189,12 +259,29 @@ class SettingsPanel(QTabWidget):
 
     def _update_source(self) -> None:
         source = self.source.currentData()
-        self.file_row.setEnabled(source == "file")
+        self.capture_form.setRowVisible(self.file_row, source == "file")
+        for field in (self.srt_port, self.srt_secret):
+            self.capture_form.setRowVisible(field, source == 'srt')
+        suffix = "&passphrase=同一密码&pbkeylen=16" if self.srt_secret.text() else ""
         self.source_hint.setText({
             "desktop": "采集主显示器。",
+            "srt": (f"先开始采集，再在另一台电脑的 OBS 自定义推流。将下方 IP 和密码替换为实际值。\nsrt://本机IP:{self.srt_port.value()}?mode=caller{suffix}\n"
+                    "只接收视频。仅在可信局域网使用，密码保存在本机配置。"),
             "obs": "先在 OBS 点「启动虚拟摄像头」，再应用设置。",
             "file": "选择 RGB24 原始视频，画质须与文件的帧尺寸一致。",
         }[source])
+
+    def _update_reaction(self):
+        mode = self.reaction.currentData()
+        if not self.vlm.isChecked():
+            text = "开启视频小模型后，画面回应方式才会生效。主动提问不受影响。"
+        else:
+            text = {
+                "auto": "普通提示显示在本机，重要画面可主动交给 Agent。",
+                "local": "画面短提示显示在本机，只有主动提问交给 Agent。",
+                "quiet": "关闭自动提示和自动投递。小模型仍会分析并记录画面。",
+            }[mode]
+        self.mode_hint.setText(text)
 
     def _update_endpoint(self) -> None:
         self.endpoint.setText(f"http://127.0.0.1:{self.port.value()}/mcp")
@@ -202,6 +289,8 @@ class SettingsPanel(QTabWidget):
     @staticmethod
     def _voice_selector(value: str, placeholder: str) -> QComboBox:
         field = QComboBox()
+        field.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        field.setMinimumContentsLength(7)
         field.setEditable(True)
         field.setInsertPolicy(QComboBox.NoInsert)
         field.lineEdit().setPlaceholderText(placeholder)
@@ -210,11 +299,14 @@ class SettingsPanel(QTabWidget):
 
     def _update_voice_source(self) -> None:
         source = self.voice_source.currentData()
-        self.voice_form.setRowVisible(self.voice_target, source != "system")
+        self.voice_form.setRowVisible(self.voice_target, source in ("device", "application"))
         self.voice_hint.setText("")
+        self.profile_button.setEnabled(source in ("device", "tts_mic"))
         if source == "application":
             self.voice_targets.setCurrentWidget(self.voice_application)
             self._refresh_voice_targets()
+        elif source in ("tts_mic", "tts_playback"):
+            self.voice_hint.setText("两端 Personal-TTS 启用分轨。建议选择远端麦克风，避开游戏角色与队友的播放声。")
         elif source == "device":
             self.voice_targets.setCurrentWidget(self.voice_device)
         else:
@@ -225,6 +317,7 @@ class SettingsPanel(QTabWidget):
         try:
             options = audio_applications() if application else audio_devices()
         except (OSError, RuntimeError, TimeoutExpired) as error:
+            self.voice_hint.show()
             self.voice_hint.setText(f"读取音源失败：{error}")
             return
         field = self.voice_targets.currentWidget()
@@ -247,6 +340,48 @@ class SettingsPanel(QTabWidget):
         if path:
             self.directory.setText(path)
 
+    def _remember_vad(self, enabled):
+        if not self.verify.isChecked():
+            self._vad_preference = enabled
+
+    def _update_speaker(self):
+        enabled = self.verify.isChecked()
+        self.similarity.setEnabled(enabled)
+        self.clear_profile.setEnabled(bool(self.profile))
+        self.vad.setChecked(enabled or self._vad_preference)
+        self.vad.setEnabled(not enabled)
+        self.vad.setText('人声检测断句（声纹需要）' if enabled else '人声检测断句')
+        status = '已登记' if self.profile else '未登记，请用本机或远端麦克风登记'
+        self.speaker_hint.setText(f'{status}。声纹比对使用唤醒后的提问，阈值越高越严格。')
+
+    def _clear_speaker(self):
+        self.profile = []
+        self.verify.setChecked(False)
+        self._update_speaker()
+        self.profile_button.setText('登记我的声音')
+        self.voice_hint.setText('保存并应用后清除本机声纹。')
+
+    def _enroll_speaker(self):
+        from .speaker_dialog import SpeakerDialog
+        source = self.voice_source.currentData()
+        if source not in ('device', 'tts_mic'):
+            self.voice_hint.setText('请先选择录音设备或 Personal-TTS 远端麦克风。')
+            return
+        if self.on_voice_enrollment:
+            self.on_voice_enrollment(True)
+        try:
+            dialog = SpeakerDialog(source == 'tts_mic', self.voice_device.currentText().strip(), self)
+            if dialog.exec():
+                self.profile = dialog.profile
+                self.verify.setChecked(True)
+                self._update_speaker()
+                self.profile_button.setText('重新登记我的声音')
+                self.voice_hint.setText('已登记，请保存并应用。建议先用仅测试模式核对相似度。')
+            dialog.deleteLater()
+        finally:
+            if self.on_voice_enrollment:
+                self.on_voice_enrollment(False)
+
     def _record_wake_word(self) -> None:
         words = parse_voice_wake_words(self.voice_wake_word.text())
         if not words:
@@ -268,6 +403,11 @@ class SettingsPanel(QTabWidget):
         wake_words = parse_voice_wake_words(self.voice_wake_word.text())
         recordings = {word: self.wake_recordings[word] for word in wake_words if word in self.wake_recordings}
         settings = replace(previous, source=self.source.currentData(),
+                           srt_port=self.srt_port.value(), srt_secret=self.srt_secret.text(),
+                           reaction_mode=self.reaction.currentData(), voice_profile=list(self.profile),
+                           voice_verify=self.verify.isChecked(), voice_vad=self._vad_preference,
+                           voice_similarity=self.similarity.value(), voice_threshold=self.threshold.value(),
+                           voice_test=self.test_voice.isChecked(), voice_independent=self.independent.isChecked(),
                            resolution=self.resolution.currentData(), fps=self.fps.value(),
                            file_path=self.file.text().strip(), cells=self.cells.value(),
                            sheet_width=self.sheet_width.value(), heartbeat_sec=self.heartbeat.value(),
@@ -282,6 +422,10 @@ class SettingsPanel(QTabWidget):
                            voice_device=self.voice_device.currentText().strip(),
                            voice_application=self.voice_application.currentText().strip(),
                            voice_wake_word="/".join(wake_words), voice_wake_recordings=recordings)
+        if settings.voice_verify and not settings.voice_profile:
+            raise ValueError("请先登记我的声音，或关闭声纹筛选")
+        if settings.source == 'srt' and settings.srt_secret and not re.fullmatch('[a-zA-Z0-9_-]{10,79}', settings.srt_secret):
+            raise ValueError("SRT 密码请使用 10–79 位字母、数字、下划线或短横线")
         if settings.voice_enabled and not settings.voice_wake_word:
             raise ValueError("请填写语音唤醒词")
         if settings.voice_enabled:

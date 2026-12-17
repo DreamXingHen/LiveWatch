@@ -56,8 +56,9 @@ class MainWindow(QWidget):
         self.row_observer = StatusCard("故事板与观察")
         self.row_rec = StatusCard("录像归档")
         self.row_vlm = StatusCard("视频小模型")
+        self.row_voice = StatusCard("语音唤醒")
         self.row_mcp = StatusCard("Agent 接口")
-        for card in (self.row_cap, self.row_observer, self.row_rec, self.row_vlm, self.row_mcp):
+        for card in (self.row_cap, self.row_observer, self.row_rec, self.row_vlm, self.row_voice, self.row_mcp):
             statuses.addWidget(card, 1)
         root.addLayout(statuses)
 
@@ -130,6 +131,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.preview, 3)
 
         self.assistant_reply = _label("", "muted")
+        self.assistant_reply.setTextFormat(Qt.PlainText)
         self.assistant_reply.setWordWrap(True)
         self.assistant_reply.hide()
         layout.addWidget(self.assistant_reply)
@@ -162,6 +164,19 @@ class MainWindow(QWidget):
             snapshot["voice"]["detail"] if self.s.voice_enabled else "语音唤醒已关闭"
         )
         self.controls.asr_status.setText(snapshot["voice"]["asr_detail"])
+        voice = snapshot["voice"]
+        level, title = {
+            "listening": ("ok", "仅测试" if self.s.voice_test else "正在监听"),
+            "starting": ("warn", "正在启动"),
+            "waiting": ("warn", "等待音源"),
+            "off": ("off", "等待采集"),
+            "transcribing": ("ok", "转录中"),
+            "delivery_error": ("bad", "投递失败"),
+            "asr_error": ("bad", "转录失败"),
+        }.get(voice["status"], ("bad", "监听异常"))
+        if not self.s.voice_enabled:
+            level, title = "off", "已关闭"
+        self.row_voice.update_state(level, title, voice["detail"] if self.s.voice_enabled else title)
         source = SOURCE_NAMES[self.s.source]
         if cap["healthy"]:
             self.row_cap.update_state("ok", f"{source} · {cap['fps']:g} FPS",
@@ -262,6 +277,8 @@ class MainWindow(QWidget):
             self._preview_key = key
             jpeg = self.session.latest_storyboard() if mode in ("running", "finished") else b""
             message = "等待第一张故事板"
+            if mode == "starting" and self.s.source == "srt":
+                message = f"等待 OBS 推流 · SRT 端口 {self.s.srt_port}"
             if mode == "error":
                 message = (cap["detail"].splitlines()[0] if self.s.source == "obs"
                            else "采集失败。请检查运行日志，再点击「开始采集」。")
