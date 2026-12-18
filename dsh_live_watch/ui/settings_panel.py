@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..paths import ROOT
-from ..runtime import spawn
+from ..requirements_status import MODELS, issues, speech_issues
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from ..config import RESOLUTIONS, Settings, parse_voice_wake_words
 from ..sources.voice import audio_applications, audio_devices
 from ..sources.wake_words import keyword_tokens
@@ -209,11 +211,25 @@ class SettingsPanel(QTabWidget):
         speech.addRow('声纹阈值', self.similarity)
         self.speaker_hint = self._note('')
         speech.addRow(self.speaker_hint)
-        components = self._tab("组件")
-        self.manage_components = QPushButton("管理组件…")
-        self.manage_components.clicked.connect(self._open_components)
-        components.addRow(self.manage_components)
-        components.addRow(self._note("安装语音唤醒、转录与声纹，或本地视觉模型。可离线导入、校验和修复。安装后请重启 LiveWatch。"))
+        components = self._tab("环境与模型")
+        components.addRow(self._note("桌面采集不依赖模型。使用外部视觉服务时可忽略本地视觉提示。"))
+        self.requirement_labels = {}
+        for key in ("语音环境", *MODELS, "视觉引擎"):
+            self.requirement_labels[key] = self._note("")
+            components.addRow(key, self.requirement_labels[key])
+        components.addRow(self._note("模型 ZIP 直接解压到 models 文件夹。语音需 Python 3.13 x64 和语音依赖，详见 setup/README.md。"))
+        actions = QHBoxLayout()
+        for title, callback in (("重新检测", self._refresh_requirements), ("打开模型目录", self._models_dir),
+                                ("Python 官网", lambda: QDesktopServices.openUrl(QUrl("https://www.python.org/downloads/windows/")))):
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            actions.addWidget(button)
+        components.addRow(actions)
+        self.voice_missing = self._note("")
+        self.vision_missing = self._note("")
+        speech.insertRow(1, self.voice_missing)
+        vlm.insertRow(1, self.vision_missing)
+        self._refresh_requirements()
         self.clear_profile = clear
         self.verify.toggled.connect(self._update_speaker)
         self._update_speaker()
@@ -224,11 +240,21 @@ class SettingsPanel(QTabWidget):
         self._update_endpoint()
         self._update_voice_source()
 
-    def _open_components(self):
+    def _models_dir(self):
+        path = ROOT / "models"
         try:
-            spawn.popen([str(ROOT / "LiveWatch.exe"), "--setup"])
+            path.mkdir(exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         except OSError as exc:
-            QMessageBox.warning(self, "组件管理", str(exc))
+            QMessageBox.warning(self, "模型目录", str(exc))
+
+    def _refresh_requirements(self):
+        problems = issues()
+        for key, label in self.requirement_labels.items():
+            label.setText(problems.get(key, "已找到"))
+        self.voice_missing.setText("；".join(speech_issues()) or "基础语音文件已找到")
+        missing = [problems[k] for k in ("本地视觉", "视觉引擎") if k in problems]
+        self.vision_missing.setText(("；".join(missing) + "。仍可连接外部服务。") if missing else "本地视觉文件已找到")
 
     def _tab(self, name: str) -> QFormLayout:
         content = QWidget()
@@ -375,6 +401,10 @@ class SettingsPanel(QTabWidget):
         self.voice_hint.setText('保存并应用后清除本机声纹。')
 
     def _enroll_speaker(self):
+        missing = [v for k, v in issues().items() if k in ("语音环境", "声纹筛选")]
+        if missing:
+            QMessageBox.information(self, "声纹筛选", "；".join(missing))
+            return
         from .speaker_dialog import SpeakerDialog
         source = self.voice_source.currentData()
         if source not in ('device', 'tts_mic'):
@@ -442,6 +472,9 @@ class SettingsPanel(QTabWidget):
         if settings.voice_enabled and not settings.voice_wake_word:
             raise ValueError("请填写语音唤醒词")
         if settings.voice_enabled:
+            missing = speech_issues(verify=settings.voice_verify)
+            if missing:
+                raise ValueError("；".join(missing) + "。请查看「环境与模型」，或先关闭语音唤醒。")
             for word in wake_words:
                 if word not in recordings:
                     try:

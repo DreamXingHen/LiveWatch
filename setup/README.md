@@ -1,36 +1,38 @@
-# LiveWatch 组件部署
+# LiveWatch 环境与模型
 
-从项目根目录执行。构建需要 Windows x64 及 .NET Framework 4.8。启动器不依赖 Python，组件清单直接编入 EXE。
+## 解压运行
+
+在 [Releases](https://github.com/DreamXingHen/LiveWatch/releases) 的 Assets 下载 **LiveWatch-Windows-x64.zip**，完整解压到可写短路径，双击 **LiveWatch.exe** 直接打开面板。适用 Windows 10/11 x64 和 .NET Framework 4.8。启动器不联网下载，不检查 Release 标签或 ZIP 名称。
+
+基础采集、录像、连接外部视觉服务可直接使用。本地视觉只需另放模型。 通过「设置 → 环境与模型」查看缺失项。
+
+主包包含面板运行文件和原生工具，无需预装 Python。GitHub 的 Source code / Code → Download ZIP 仅提供开发源码，未包含便携运行文件。
+
+### 按需添加模型
+
+把相应 ZIP 的内容直接解压到软件目录下的 models 文件夹，可从面板打开该目录。请避免多套一层同名文件夹。压缩包可改名，解压后的目录和文件名须保留。
+
+| 功能 | 模型包 | 解压后的路径 |
+| --- | --- | --- |
+| 本地视觉 | LFM3-VL-2B-GGUF.zip | models/LFM3-VL-2B-GGUF/ |
+| 语音唤醒 | Zipformer-KWS-ZH-EN.zip | models/Zipformer-KWS-ZH-EN/ |
+| 中文转录 | Zipformer-CTC-Small-ZH-INT8.zip | models/Zipformer-CTC-Small-ZH-INT8/ |
+| 人声检测 | silero_vad.zip | models/silero_vad.onnx |
+| 声纹筛选 | campplus.zip | models/campplus.onnx |
+
+唤醒后转录需要同时准备唤醒和转录模型。按需添加人声检测及声纹模型。
+
+### 语音唤醒和转录的 Python 环境
+
+从 [Python 官网](https://www.python.org/downloads/windows/) 安装 Python 3.13 x64 完整版，勾选 pip 和 py 启动器。在 EXE 所在目录打开 PowerShell，手动创建[虚拟环境](https://docs.python.org/zh-cn/3.13/library/venv.html)，再用 pip 从 PyPI 安装依赖。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup\Build.ps1
-.\LiveWatch.exe --setup
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-speech.txt
 ~~~
 
-自动化检测可用 PowerShell 的 Start-Process 等待图形子系统程序。以下示例假设离线 ZIP 已在项目下的 packages 目录。
+完成后重启软件并在「环境与模型」重新检测。已有兼容的完整运行环境可以继续使用，无需重复安装。虚拟环境不随软件迁移，更换电脑或移动目录后请重新创建。文件检测只确认是否存在，实际可用性以加载结果为准。
 
-~~~powershell
-$exe = ".\LiveWatch.exe"
-(Start-Process $exe -ArgumentList '--install-from packages --basic' -Wait -PassThru).ExitCode
-(Start-Process $exe -ArgumentList '--verify --basic' -Wait -PassThru).ExitCode
-(Start-Process $exe -ArgumentList '--install-from packages' -Wait -PassThru).ExitCode
-(Start-Process $exe -ArgumentList '--verify' -Wait -PassThru).ExitCode
-~~~
+开发源码另需 requirements.txt 中的依赖、FFmpeg、进程音频和视觉工具。Start-LiveWatch.cmd --check 会检查整套模型，缺少可选项时会报缺失。
 
---check 按存在性和大小检查，--verify 再核对所有文件哈希。默认检查全部组件，--basic 只查基础。返回 0 表示成功，2 表示不完整，1 表示操作异常。--install-from 仅使用本地包，缺失时不会联网，完成后不会开启主程序。
-
-## 发布约定
-
-[组件版本 v2026.12.18-lite.1](https://github.com/DreamXingHen/LiveWatch/releases/tag/v2026.12.18-lite.1) 使用下列固定文件名。发布前在干净目录测试，确认所有运行库与模型允许再分发。组件放在 GitHub Release 的 Assets，不提交进 Git。仅变更主程序时可沿用原组件链接，不要重新压缩同名附件。
-
-| 用途 | 文件 | 下载 | 展开 |
-| --- | --- | ---: | ---: |
-| 基础环境，面板与采集 | `LiveWatch-runtime-r1.zip` | 168.3 MiB | 417.3 MiB |
-| 语音唤醒、转录和声纹 | `LiveWatch-speech-r1.zip` | 86.5 MiB | 104.6 MiB |
-| 视觉模型与推理服务 | `LiveWatch-vision-r1.zip` | 1283.5 MiB | 1347.5 MiB |
-
-组件 ZIP 根目录与程序根目录对齐，使用正斜杠相对路径，不包含目录条目、个人配置、音色和日志。components.tsv 按 ZIP 内顺序记录，标题行为 @组件名、文件名、字节数、SHA-256，后续每行是文件字节数、SHA-256、相对路径。若更新依赖，使用新版本号，同步修改 Installer.cs 中 Tag、重新生成清单并编译，验证所有哈希后再发布。详情见 [GitHub Release 文档](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)。
-
-## 离线回归测试
-
-在项目根目录使用 Python 3.11+ 执行 `python setup/test_offline.py D:\packages`，替换为实际附件目录。脚本在系统临时目录验证缺包提示、部署窗口、坏包拒绝、基础安装、补装、同大小损坏和修复。预期会输出一次坏包错误。请预留 4 GiB 磁盘空间。
+如缺少 py 命令，可直接使用官网安装版 python.exe 的完整路径创建环境。请勿用面板内置的精简解释器创建虚拟环境。单独复制 EXE 无法启动。开发者可运行 setup/Build.ps1 构建启动器，无需发布标签或下载清单。

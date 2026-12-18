@@ -18,6 +18,6 @@ if not exist "%runtime%\python.exe" goto missing
 exit /b %errorlevel%
 
 :missing
-echo Bundled Python is missing. Run LiveWatch.exe to install components.
+echo Bundled Python is missing. Extract the Windows x64 application archive first.
 if /i not "%~1"=="--check" pause
 exit /b 1

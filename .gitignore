@@ -40,8 +40,9 @@ node_modules/
 *.dll
 *.pyd
 
-# Local deployment files
+# Local environments, old downloads and archives
 /.setup/
 /packages/
-/*-r*.zip
+/*.zip
+/.venv/
 !/LiveWatch.exe
