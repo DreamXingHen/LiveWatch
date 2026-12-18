@@ -1,14 +1,31 @@
 # LiveWatch
 
-首选[下载 Windows x64 便携版](https://github.com/DreamXingHen/LiveWatch/releases/latest)。在 Assets 中选 LiveWatch-Windows-x64-Portable.zip，完整解压后运行 LiveWatch.exe。Code → Download ZIP 和 Source code 只提供源码，不含完整运行环境。
+推荐从 [GitHub Releases](https://github.com/DreamXingHen/LiveWatch/releases/latest) 的 Assets 下载 **LiveWatch-Windows-x64-Lite.zip**。含新版启动器的 Code → Download ZIP 和 Source code 也能使用同样的部署流程。
 
-LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成故事板和本地录像。随附视觉模型可以保持安静、在窗口提示，或把值得进一步处理的事件交给 Agent。也可以启用本机中文转录和语音唤醒。
+## 首次安装与补装
+
+1. Windows 10/11 x64（.NET Framework 4.8）。将整个 ZIP 解压到自己可写的短路径，例如 `D:\LiveWatch`。双击 `LiveWatch.exe`，无需预装 Python。请保留同目录源码。
+2. 启动器在本机检查组件。首次默认全选，按需取消可选项，再点「一键安装并启动」。仅采集或使用外部视觉服务时可只装基础环境。需要语音唤醒时勾选语音，使用本地视觉分流时勾选视觉。安装后到相应设置页启用功能。
+3. 以后直接启动，已跳过的组件不会反复提示。通过「设置 → 组件 → 管理组件」或双击 `管理组件.cmd` 补装。补装后重启应用，修复占用中的文件前先退出主程序及相关服务。
+
+| 功能 | 对应附件 | 下载 | 展开 |
+| --- | --- | ---: | ---: |
+| 基础环境，面板与采集 | `LiveWatch-runtime-r1.zip` | 168.3 MiB | 417.3 MiB |
+| 语音唤醒、转录和声纹 | `LiveWatch-speech-r1.zip` | 86.5 MiB | 104.6 MiB |
+| 视觉模型与推理服务 | `LiveWatch-vision-r1.zip` | 1283.5 MiB | 1347.5 MiB |
+
+- **离线安装**。从 [固定版本 v2026.12.18-lite.1](https://github.com/DreamXingHen/LiveWatch/releases/tag/v2026.12.18-lite.1) 下载所选的组件 ZIP，保留原文件名，无需解压。放在 EXE 旁或 `packages/` 目录，或点击「选离线包目录」。手动指定目录时只读取本地文件。两台电脑可复用同一份组件包。
+- **网络失败**。确认该版本已发布、附件可访问，检查磁盘空间。下载中断后再次安装可续传。下载缓存位于 `.setup/`，成功后自动清除相应下载文件。校验失败的离线 ZIP 请移走或重新下载。
+- **校验与修复**。日常启动检查文件是否存在和大小。安装前按 EXE 内嵌清单校验 ZIP 的 SHA-256，再验证写入文件。点「完整校验」可发现同大小损坏，再点安装修复。修复会替换清单内不匹配的文件，自定义模型请另外命名或先备份。不会清除个人设置、日志和录音。
+- **维护**。开发与发布流程、离线命令见 [组件说明](setup/README.md)。
+
+LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成故事板和本地录像。可选视觉模型可以保持安静、在窗口提示，或把值得进一步处理的事件交给 Agent。也可以启用本机中文转录和语音唤醒。
 
 [双电脑陪伴助手设置](docs/TWO_PC.md) · [使用说明](docs/ASSISTANT_USAGE.md) · [LiveWatch Skill](.agents/skills/dsh-live-watch/SKILL.md) · [DSH 唤醒插件](dsh-plugin-livewatch-wake/README.md)
 
 ## 启动
 
-1. 在 Windows x64 上打开便携包目录，例如 `D:\LiveWatch`，双击 `LiveWatch.exe`（也可使用 `Start-LiveWatch.cmd`）。EXE 是便携目录的启动器，需与 `runtime/`、`run.pyw` 和其他资源一起保留。启动后按需手动开始采集。
+1. 在 Windows x64 上打开便携包目录，例如 `D:\LiveWatch`，双击 `LiveWatch.exe`（也可使用 `Start-LiveWatch.cmd`）。首次按上文部署组件。启动后按需手动开始采集。
 2. 在「采集」选择桌面、OBS 虚拟摄像头、远端 OBS（SRT）或原始视频文件。使用远端 OBS 时先在 LiveWatch 开始采集，再从游戏机推流。使用本地虚拟摄像头时先启动摄像头。
 3. 在「视频小模型」启用视觉分流并查看服务状态，默认接入 `http://127.0.0.1:9931`。选择「本地陪伴」可关闭画面自动投递，保留本地短提示。
 4. 在「语音」页启用唤醒与离线转录、选择音源和转录模型常驻策略。与 Personal-TTS 分轨联动时，选「远端麦克风」。默认唤醒词为「小助手」，可用 `/` 分隔多个词，也可录音登记读法。独立的声学模型先检测唤醒词，命中后才转录。 [语音设置](docs/ASSISTANT_USAGE.md#语音唤醒与音源选择)
@@ -27,10 +44,10 @@ LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成�
 
 ## 构建 EXE
 
-在 Windows 开发者命令提示符或 PowerShell 中，用 .NET Framework C# 编译器构建便携启动器。`LiveWatch.exe` 和运行资源应位于同一目录。`.gitignore` 排除了生成的 EXE。
+在 Windows 开发者命令提示符或 PowerShell 中，用 .NET Framework C# 编译器构建便携启动器。`LiveWatch.exe` 和运行资源应位于同一目录。根目录的启动器随源码提交。
 
 ```powershell
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /reference:System.Windows.Forms.dll /out:LiveWatch.exe scripts/LiveWatch.cs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup\Build.ps1
 ```
 
 ## 从源码运行
@@ -52,7 +69,7 @@ py -3.13 -m venv .venv
 | 功能 | 所需文件 | 来源 |
 |---|---|---|
 | FFmpeg 采集与录像 | `vendor/ffmpeg/ffmpeg.exe`，或在 `PATH` 中提供 `ffmpeg` | [FFmpeg Windows 构建](https://ffmpeg.org/download.html#build-windows) |
-| 按软件采集音频 | `vendor/process-audio.exe`，便携包已包含。[源码和构建命令](scripts/process_audio.cpp) | [Microsoft 进程回环文档](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) |
+| 按软件采集音频 | `vendor/process-audio.exe`，基础组件包含。[源码和构建命令](scripts/process_audio.cpp) | [Microsoft 进程回环文档](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) |
 | 本机视觉推理 | Windows x64 llama.cpp 构建解压到 `vendor/llama.cpp/`，保留 `llama-server.exe` 和随附 DLL | [llama.cpp 构建](https://github.com/ggml-org/llama.cpp/releases) |
 | 随附视觉模型 | `models/LFM3-VL-2B-GGUF/LFM3-VL-2B-Q4_K_M.gguf` 及同目录 `mmproj-LFM3-VL-2B-Q8_0.gguf` | [Liquid AI 模型](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF/tree/main) |
 | 中文离线转录 | `models/Zipformer-CTC-Small-ZH-INT8/model.int8.onnx` 及同目录 `tokens.txt` | [中文模型文件](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16/tree/220fccc) |
@@ -69,7 +86,7 @@ node --test .\dsh-plugin-livewatch-wake\test\delivery.test.js
 
 ## 本机数据与发布
 
-源码、说明、Skill、游戏预设、测试、启动脚本及 EXE 同步到本机 GitHub 工作目录。生成的 EXE 在 Git 中忽略，发布时可从同目录的启动器源码构建。
+源码、说明、Skill、游戏预设、测试、启动脚本及 EXE 同步到本机 GitHub 工作目录。启动器和内嵌清单需一起更新。
 
 | 保留在运行环境的内容 | 同步说明 |
 |---|---|

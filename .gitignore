@@ -39,3 +39,9 @@ node_modules/
 *.exe
 *.dll
 *.pyd
+
+# Local deployment files
+/.setup/
+/packages/
+/*-r*.zip
+!/LiveWatch.exe

@@ -8,9 +8,11 @@ from subprocess import TimeoutExpired
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QWidget,
+    QLabel, QMessageBox, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QWidget,
 )
 
+from ..paths import ROOT
+from ..runtime import spawn
 from ..config import RESOLUTIONS, Settings, parse_voice_wake_words
 from ..sources.voice import audio_applications, audio_devices
 from ..sources.wake_words import keyword_tokens
@@ -207,6 +209,11 @@ class SettingsPanel(QTabWidget):
         speech.addRow('声纹阈值', self.similarity)
         self.speaker_hint = self._note('')
         speech.addRow(self.speaker_hint)
+        components = self._tab("组件")
+        self.manage_components = QPushButton("管理组件…")
+        self.manage_components.clicked.connect(self._open_components)
+        components.addRow(self.manage_components)
+        components.addRow(self._note("安装语音唤醒、转录与声纹，或本地视觉模型。可离线导入、校验和修复。安装后请重启 LiveWatch。"))
         self.clear_profile = clear
         self.verify.toggled.connect(self._update_speaker)
         self._update_speaker()
@@ -216,6 +223,12 @@ class SettingsPanel(QTabWidget):
         self._update_source()
         self._update_endpoint()
         self._update_voice_source()
+
+    def _open_components(self):
+        try:
+            spawn.popen([str(ROOT / "LiveWatch.exe"), "--setup"])
+        except OSError as exc:
+            QMessageBox.warning(self, "组件管理", str(exc))
 
     def _tab(self, name: str) -> QFormLayout:
         content = QWidget()
