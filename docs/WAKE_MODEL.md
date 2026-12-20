@@ -1,5 +1,7 @@
 # 中英声学唤醒模型
 
+在「环境与模型」点击「自动创建 .venv」，按[环境说明](../setup/README.md)另行解压 `Zipformer-KWS-ZH-EN.zip` 和 `Zipformer-CTC-Small-ZH-INT8.zip`。前者检测唤醒词，后者转录唤醒后的中文问题。
+
 LiveWatch 使用 sherpa-onnx 的 `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20`，`epoch-13-avg-2`、`chunk-16-left-64` 的 ONNX 文件。Apache-2.0 模型来源和英文发音词典校验值见下方链接。 [官方模型说明](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) · [固定版本与校验值](https://huggingface.co/openEuler/sherpa-kws/blob/b73da3087e40072f6251351acd5f54a8c563bd11/README.md)
 
 | 文件 | SHA-256 |

@@ -39,6 +39,7 @@ class MainWindow(QWidget):
         self._log_key = None
         self._preview_key = None
         self._busy = False
+        self._closing_setup = False
         self.apply_finished.connect(self._apply_done, Qt.QueuedConnection)
 
         self.setObjectName("liveWatch")
@@ -227,7 +228,7 @@ class MainWindow(QWidget):
         self.btn_pause.setText("继续观察" if paused else "暂停观察")
         self.btn_pause.setEnabled(not self._busy and active)
         self.btn_capture.setText("停止采集" if active else "开始采集")
-        self.btn_capture.setEnabled(not self._busy)
+        self.btn_capture.setEnabled(not self._busy and not self._closing_setup)
         self.btn_test.setEnabled(not self._busy and cap["healthy"])
 
         self._refresh_preview(cap, pl)
@@ -409,6 +410,21 @@ class MainWindow(QWidget):
     def closeEvent(self, event) -> None:
         if self._busy:
             event.ignore()
+            return
+        setup = self.controls.speech_setup
+        if setup.worker:
+            event.ignore()
+            if not self._closing_setup and QMessageBox.question(
+                    self, '准备语音环境', '语音环境正在准备，停止后退出 LiveWatch 吗？',
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                self._closing_setup = True
+                self.btn_apply.setEnabled(False)
+                self.btn_capture.setEnabled(False)
+                if setup.worker:
+                    setup.stopped.connect(self.close, Qt.QueuedConnection)
+                    setup.cancel()
+                else:
+                    QTimer.singleShot(0, self.close)
             return
         try:
             save_settings(replace(self.s, window_w=self.width(), window_h=self.height()))

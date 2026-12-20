@@ -7,7 +7,7 @@ from subprocess import TimeoutExpired
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
     QLabel, QMessageBox, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QWidget,
 )
 
@@ -20,6 +20,7 @@ from ..sources.voice import audio_applications, audio_devices
 from ..sources.wake_words import keyword_tokens
 from ..sources.vlm import Vlm
 from .wake_recording import WakeRecordingDialog
+from .speech_setup import SpeechSetup
 
 SOURCE_NAMES = {"srt": "远端 OBS（SRT）", "desktop": "桌面", "obs": "OBS 虚拟摄像头", "file": "原始视频文件"}
 
@@ -212,20 +213,30 @@ class SettingsPanel(QTabWidget):
         self.speaker_hint = self._note('')
         speech.addRow(self.speaker_hint)
         components = self._tab("环境与模型")
-        components.addRow(self._note("桌面采集不依赖模型。使用外部视觉服务时可忽略本地视觉提示。"))
+        components.addRow(self._note("仅离线语音需要语音环境。采集、录像与视觉功能不需要 .venv。"))
+        self.speech_setup = SpeechSetup()
+        self.speech_setup.refreshed.connect(self._refresh_requirements)
+        components.addRow(self.speech_setup)
         self.requirement_labels = {}
         for key in ("语音环境", *MODELS, "视觉引擎"):
             self.requirement_labels[key] = self._note("")
             components.addRow(key, self.requirement_labels[key])
-        components.addRow(self._note("模型 ZIP 直接解压到 models 文件夹。语音需 Python 3.13 x64 和语音依赖，详见 setup/README.md。"))
-        actions = QHBoxLayout()
-        for title, callback in (("重新检测", self._refresh_requirements), ("打开模型目录", self._models_dir),
-                                ("Python 官网", lambda: QDesktopServices.openUrl(QUrl("https://www.python.org/downloads/windows/")))):
+        components.addRow(self._note("将模型 ZIP 解压到 models 后点击「重新检测」。唤醒和转录需要各自的模型。使用外部视觉服务时可忽略本地视觉提示。"))
+        actions = QGridLayout()
+        entries = (("重新检测", self._refresh_requirements),
+                   ("打开模型目录", lambda: self._open_folder("models")),
+                   ("Python 官网", lambda: QDesktopServices.openUrl(QUrl("https://www.python.org/downloads/windows/"))),
+                   ("打开日志目录", lambda: self._open_folder("logs")))
+        for index, (title, callback) in enumerate(entries):
             button = QPushButton(title)
             button.clicked.connect(callback)
-            actions.addWidget(button)
+            actions.addWidget(button, index // 2, index % 2)
         components.addRow(actions)
         self.voice_missing = self._note("")
+        prepare = QPushButton("准备语音环境")
+        env_tab = self.widget(self.count() - 1)
+        prepare.clicked.connect(lambda: self.setCurrentWidget(env_tab))
+        speech.insertRow(1, prepare)
         self.vision_missing = self._note("")
         speech.insertRow(1, self.voice_missing)
         vlm.insertRow(1, self.vision_missing)
@@ -240,16 +251,17 @@ class SettingsPanel(QTabWidget):
         self._update_endpoint()
         self._update_voice_source()
 
-    def _models_dir(self):
-        path = ROOT / "models"
+    def _open_folder(self, name):
+        path = ROOT / name
         try:
             path.mkdir(exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         except OSError as exc:
-            QMessageBox.warning(self, "模型目录", str(exc))
+            QMessageBox.warning(self, "打开目录", str(exc))
 
     def _refresh_requirements(self):
         problems = issues()
+        self.speech_setup.refresh("语音环境" in problems)
         for key, label in self.requirement_labels.items():
             label.setText(problems.get(key, "已找到"))
         self.voice_missing.setText("；".join(speech_issues()) or "基础语音文件已找到")
@@ -472,6 +484,8 @@ class SettingsPanel(QTabWidget):
         if settings.voice_enabled and not settings.voice_wake_word:
             raise ValueError("请填写语音唤醒词")
         if settings.voice_enabled:
+            if self.speech_setup.worker:
+                raise ValueError("请等待语音环境准备完成后再启用语音。")
             missing = speech_issues(verify=settings.voice_verify)
             if missing:
                 raise ValueError("；".join(missing) + "。请查看「环境与模型」，或先关闭语音唤醒。")
