@@ -1,5 +1,13 @@
 # LiveWatch
 
+## 后台与设置
+
+收至托盘后，原有任务继续运行。左击托盘图标或再次启动同一目录的程序即可返回。右击托盘可退出，关闭主窗口也会退出面板。「通用与关于」可查看版本、恢复偏好，或启用登录 Windows 时启动、启动后收至托盘。这两项默认关闭。移动软件前请先关闭登录启动，在新位置重新启用。托盘不可用时会最小化到任务栏。
+
+「暂停观察」保留采集和录像。「隐私暂停」会停止画面、录像、语音监听与登记录音，也可在托盘菜单切换。解除时恢复本次暂停前的采集状态。隐私暂停会跨重启保留，重新启动软件后画面仍需手动开启。已保存的历史、已交给 Agent 的任务、MCP 服务和常驻模型不受影响。
+
+画面、录像和语音监听均有单独的快捷按钮。录像需要正在采集的画面。常用操作可以在「通用与关于」绑定全局快捷键。详见[配置与排查](docs/SETTINGS.md)。
+
 ## 解压运行
 
 在 [Releases](https://github.com/DreamXingHen/LiveWatch/releases) 的 Assets 下载 **LiveWatch-Windows-x64.zip**，完整解压到可写短路径，双击 **LiveWatch.exe** 直接打开面板。适用 Windows 10/11 x64 和 .NET Framework 4.8。启动器不联网下载，不检查 Release 标签或 ZIP 名称。
@@ -113,3 +121,11 @@ node --test .\dsh-plugin-livewatch-wake\test\delivery.test.js
 默认录像在 `recordings/`，事件和规则在 `data/assistant.sqlite3`，日志在 `logs/`。个人迁移时退出应用后再复制这些目录。旧记录可能带原录像的绝对路径，通过 `watch_review` 按时间查询可以用到新目录中的录像。
 
 用 Git 或 GitHub Desktop 提交时可用 `git status --short --ignored` 核对提交范围。发布源码时提交 Git 管理的文件。完整工作目录可能同时含有本地模型和运行数据。 [GitHub 忽略规则说明](https://docs.github.com/en/get-started/git-basics/ignoring-files)
+
+## 本地维护
+
+自有代码采用 [Apache-2.0](LICENSE)。另见[第三方组件与模型](THIRD_PARTY.md)和[更新日志](CHANGELOG.md)。
+
+维护者在完整工作目录双击 `Publish.cmd`，可更新同盘 `Github Programming` 下同名仓库的公开文件和 `Release` 下已有的主包，并校验三份内容。可用环境变量 `LOCAL_GITHUB_ROOT` 更换目标根目录。仅校验运行 `Publish.cmd --check`。脚本不联网、不提交、不推送，不删除仓库旧文件。遇到仓库独立修改时先手动合并。
+
+该脚本用于更新已有主包。运行文件从原主包提取，需匹配脚本内的校验值。新增公开文件请更新 `scripts/public-files.txt`。只有清单内的源码、启动器、文档等进入主包。不要把模型、个人配置、录音、日志或本地环境加入清单。升级运行文件需另行审核来源、许可和运行文件摘要。

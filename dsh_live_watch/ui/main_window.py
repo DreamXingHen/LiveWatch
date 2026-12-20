@@ -9,11 +9,13 @@ import time
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
+    QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QMenu, QSystemTrayIcon, QStyle,
     QListWidget, QListWidgetItem, QSplitter, QTabWidget, QMessageBox, QPlainTextEdit, QInputDialog,
 )
 
 from ..config import Settings, save_settings
+from .. import desktop
+from .shortcuts import Shortcuts, HotkeyFilter
 from .dashboard import STYLE, StatusCard, StoryboardPreview
 from .rules import manage_rules, show_history
 from .settings_panel import SOURCE_NAMES, SettingsPanel
@@ -38,6 +40,8 @@ class MainWindow(QWidget):
         self._last_seq = 0
         self._log_key = None
         self._preview_key = None
+        self.tray = self.keys = None
+        self.pending_privacy = False
         self._busy = False
         self._closing_setup = False
         self.apply_finished.connect(self._apply_done, Qt.QueuedConnection)
@@ -78,6 +82,54 @@ class MainWindow(QWidget):
         self.timer.start(700)
         self._refresh()
 
+    def attach_desktop(self, instance):
+        self.keys = Shortcuts(int(self.winId()))
+        self.hotkey_filter = HotkeyFilter(self)
+        try:
+            self.keys.apply(self.s.shortcuts)
+        except ValueError as exc:
+            self.state.log(str(exc), "warn")
+            self._reply(str(exc))
+        self.instance = instance
+        self.timer.timeout.connect(self._check_instance)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            icon = self.style().standardIcon(QStyle.SP_ComputerIcon)
+            self.tray = QSystemTrayIcon(icon, self)
+            self.menu = QMenu(self)
+            self.menu.addAction("显示面板", self.restore)
+            self.privacy_action = self.menu.addAction("隐私暂停", self._privacy)
+            self.menu.addAction("退出", self.close)
+            self.tray.setContextMenu(self.menu)
+            self.tray.activated.connect(self._tray_activated)
+            self.tray.show()
+
+    def _tray_activated(self, reason):
+        if reason == QSystemTrayIcon.Trigger:
+            self.restore()
+
+    def _check_instance(self):
+        if self.instance.requested():
+            self.restore()
+
+    def restore(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def to_tray(self):
+        if self.tray:
+            self.hide()
+        else:
+            self.showMinimized()
+
+    def trigger_shortcut(self, action):
+        if self.controls.dialog and action != 'privacy':
+            return
+        if action == 'privacy':
+            self._privacy()
+        else:
+            getattr(self, 'btn_' + action).click()
+
     def _header(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.addWidget(_label("LiveWatch", "title"))
@@ -94,7 +146,12 @@ class MainWindow(QWidget):
         self.btn_test.clicked.connect(self._emit_test)
         self.btn_quit = QPushButton("退出")
         self.btn_quit.clicked.connect(self.close)
-        for button in (self.btn_capture, self.btn_pause, self.btn_test, self.btn_quit):
+        self.btn_privacy = QPushButton("隐私暂停")
+        self.btn_privacy.setToolTip("停止画面、录像、语音监听。恢复时沿用之前的状态。")
+        self.btn_privacy.clicked.connect(self._privacy)
+        self.btn_tray = QPushButton("托盘")
+        self.btn_tray.clicked.connect(self.to_tray)
+        for button in (self.btn_capture, self.btn_pause, self.btn_test, self.btn_privacy, self.btn_tray, self.btn_quit):
             row.addWidget(button)
         return row
 
@@ -106,6 +163,7 @@ class MainWindow(QWidget):
         layout.setSpacing(8)
         layout.addWidget(_label("功能设置", "section"))
         self.controls = SettingsPanel(self.s, on_voice_enrollment=self.session.set_voice_enrollment)
+        self.controls.reset.clicked.connect(self._reset)
         layout.addWidget(self.controls, 1)
         self.apply_status = _label("", "muted")
         self.apply_status.setWordWrap(True)
@@ -126,6 +184,13 @@ class MainWindow(QWidget):
         heading.addWidget(_label("最新故事板", "section"))
         heading.addStretch(1)
         self.preview_detail = _label("", "muted")
+        self.btn_recording = QPushButton()
+        self.btn_voice = QPushButton()
+        self.btn_recording.clicked.connect(self._toggle_recording)
+        self.btn_voice.clicked.connect(self._toggle_voice)
+        for button in (self.btn_recording, self.btn_voice):
+            button.setToolTip("即时切换，启动偏好仍在设置中修改")
+            heading.addWidget(button)
         heading.addWidget(self.preview_detail)
         layout.addLayout(heading)
         self.preview = StoryboardPreview()
@@ -161,8 +226,9 @@ class MainWindow(QWidget):
         snapshot = self.state.snapshot()
         cap, pl = snapshot["capture"], snapshot["pipeline"]
         rec, mcp, vlm = snapshot["recorder"], snapshot["mcp"], snapshot["vlm"]
+        listening = self.session.listening and not self.session.private
         self.controls.voice_status.setText(
-            snapshot["voice"]["detail"] if self.s.voice_enabled else "语音唤醒已关闭"
+            snapshot["voice"]["detail"] if listening else "监听已停止"
         )
         self.controls.asr_status.setText(snapshot["voice"]["asr_detail"])
         voice = snapshot["voice"]
@@ -175,9 +241,9 @@ class MainWindow(QWidget):
             "delivery_error": ("bad", "投递失败"),
             "asr_error": ("bad", "转录失败"),
         }.get(voice["status"], ("bad", "监听异常"))
-        if not self.s.voice_enabled:
+        if not listening:
             level, title = "off", "已关闭"
-        self.row_voice.update_state(level, title, voice["detail"] if self.s.voice_enabled else title)
+        self.row_voice.update_state(level, title, voice["detail"] if listening else title)
         source = SOURCE_NAMES[self.s.source]
         if cap["healthy"]:
             self.row_cap.update_state("ok", f"{source} · {cap['fps']:g} FPS",
@@ -200,7 +266,7 @@ class MainWindow(QWidget):
             level = "bad" if mcp["status"] == "error" else "warn"
             self.row_mcp.update_state(level, "监听失败" if level == "bad" else "等待启动", mcp["detail"])
 
-        if not self.s.cold_backup:
+        if not self.session.recording_enabled:
             self.row_rec.update_state("off", "录像已关闭")
         elif cap["status"] == "idle" and rec["status"] == "off":
             self.row_rec.update_state("off", "等待开始采集")
@@ -228,7 +294,28 @@ class MainWindow(QWidget):
         self.btn_pause.setText("继续观察" if paused else "暂停观察")
         self.btn_pause.setEnabled(not self._busy and active)
         self.btn_capture.setText("停止采集" if active else "开始采集")
-        self.btn_capture.setEnabled(not self._busy and not self._closing_setup)
+        private = self.session.private
+        ready = not self._busy and not self._closing_setup and not private
+        self.btn_privacy.setText("解除隐私暂停" if private else "隐私暂停")
+        self.btn_privacy.setEnabled(not self._closing_setup)
+        self.btn_capture.setEnabled(ready)
+        if rec["status"] == "error" and active:
+            self.btn_recording.setText("重试录像")
+        else:
+            self.btn_recording.setText("停止录像" if self.session.recording_enabled and active else "开始录像")
+        self.btn_recording.setEnabled(ready and active and self.s.source != 'file')
+        failed = voice["status"] == "error"
+        self.btn_voice.setText("重试监听" if listening and failed else "停止监听" if listening else "开始监听")
+        self.btn_voice.setEnabled(ready and not self.controls.speech_setup.worker)
+        self.controls.private = private or self.s.privacy
+        self.controls.enroll.setEnabled(not self.controls.private)
+        self.controls.profile_button.setEnabled(not self.controls.private and self.controls.voice_source.currentData() in ('device', 'tts_mic'))
+        if private:
+            self.row_cap.update_state("warn", "隐私暂停")
+            self.row_voice.update_state("off", "监听已停")
+        if self.tray:
+            self.privacy_action.setText(self.btn_privacy.text())
+            self.tray.setToolTip("LiveWatch · " + ("隐私暂停" if private else "正在运行"))
         self.btn_test.setEnabled(not self._busy and cap["healthy"])
 
         self._refresh_preview(cap, pl)
@@ -347,6 +434,12 @@ class MainWindow(QWidget):
         self.assistant_reply.setText(text)
         self.assistant_reply.show()
 
+    def _toggle_recording(self):
+        self._run_settings(self.session.toggle_recording, "正在切换录像…", "")
+
+    def _toggle_voice(self):
+        self._run_settings(self.session.toggle_voice, "正在切换监听…", "")
+
     def _toggle_pause(self) -> None:
         self.session.set_paused(not self.session.paused)
         self._refresh()
@@ -366,15 +459,64 @@ class MainWindow(QWidget):
     def initialize(self, start) -> None:
         self._run_settings(start, "正在初始化…", "")
 
+    def _privacy(self):
+        if self._busy:
+            if not self.session.private:
+                self.pending_privacy = True
+            return
+        enabled = not self.session.private
+        self.controls.private = enabled
+        if enabled and self.controls.dialog:
+            self.controls.dialog.cancel_for_privacy()
+        self.s = replace(self.s, privacy=enabled)
+        def change():
+            self.session.set_private(enabled)
+            save_settings(self.s)
+        self._run_settings(change, "正在切换隐私状态…", "隐私暂停中" if enabled else "已恢复")
+
+    def _reset(self):
+        if self._busy or self.controls.speech_setup.worker:
+            self.apply_status.setText("请等待当前操作结束")
+            return
+        if QMessageBox.question(self, "恢复默认设置",
+                "重置偏好和快捷键？保留声纹、唤醒词、SRT 密码及已有文件。点击保存并应用后生效。",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        defaults = Settings(voice_profile=self.s.voice_profile, voice_wake_word=self.s.voice_wake_word,
+                            voice_wake_recordings=self.s.voice_wake_recordings, srt_secret=self.s.srt_secret)
+        old = self.controls
+        self.controls = SettingsPanel(defaults, on_voice_enrollment=self.session.set_voice_enrollment)
+        self.controls.startup.setChecked(False)
+        self.controls.reset.clicked.connect(self._reset)
+        old.parentWidget().layout().replaceWidget(old, self.controls)
+        old.hide()
+        old.deleteLater()
+        self._reset_pending = True
+        self.apply_status.setText("已填入默认值，点击保存并应用生效")
+
     def _apply(self) -> None:
         if self._busy:
             return
         try:
-            settings = self.controls.read(self.s)
-            save_settings(settings)
+            base = self.s
+            if getattr(self, '_reset_pending', False):
+                base = replace(Settings(), privacy=self.session.private)
+            settings = self.controls.read(base)
+            if self.keys:
+                self.keys.apply(settings.shortcuts)
+            previous = desktop.startup_enabled()
+            try:
+                desktop.set_startup(self.controls.startup.isChecked())
+                save_settings(settings)
+            except OSError:
+                if self.keys:
+                    self.keys.apply(self.s.shortcuts)
+                desktop.set_startup(previous)
+                raise
         except (ValueError, OSError) as exc:
             self.apply_status.setText(f"无法保存设置 · {exc}")
             return
+        self._reset_pending = False
         self.s = settings
         self._run_settings(lambda: self.on_apply_settings(settings), "正在应用设置…", "设置已保存并应用")
 
@@ -406,9 +548,13 @@ class MainWindow(QWidget):
         self.btn_quit.setEnabled(True)
         self.apply_status.setText(error or complete)
         self._refresh()
+        if self.pending_privacy:
+            self.pending_privacy = False
+            if not self.session.private:
+                self._privacy()
 
     def closeEvent(self, event) -> None:
-        if self._busy:
+        if self._busy or self.controls.dialog:
             event.ignore()
             return
         setup = self.controls.speech_setup
@@ -430,6 +576,14 @@ class MainWindow(QWidget):
             save_settings(replace(self.s, window_w=self.width(), window_h=self.height()))
         except OSError as exc:
             self.state.log(f"窗口尺寸保存失败：{exc}", "warn")
+        self.timer.stop()
+        if self.keys:
+            self.hotkey_filter.close()
+            self.keys.apply({})
+        if self.tray:
+            self.tray.hide()
+            from PySide6.QtWidgets import QApplication
+            QApplication.quit()
         super().closeEvent(event)
 
     def _view_event(self, item) -> None:

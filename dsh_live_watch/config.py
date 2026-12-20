@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import time
 from tempfile import NamedTemporaryFile
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
@@ -31,6 +32,9 @@ def parse_voice_wake_words(value: str) -> tuple[str, ...]:
 @dataclass
 class Settings:
     # —— 采集 ——
+    start_minimized: bool = False
+    shortcuts: dict[str, str] = field(default_factory=dict)
+    privacy: bool = False
     source: str = "desktop"          # desktop | file | obs | srt
     resolution: str = "720p"         # 720p / 1080p / 1440p（1080p 与 720p 之间的可读性差异见 docs）
     fps: int = 10
@@ -164,6 +168,11 @@ class Settings:
             self.voice_profile = []
         self.voice_enabled = self.voice_enabled is True
         self.voice_asr_resident = self.voice_asr_resident is True
+        self.start_minimized = self.start_minimized is True
+        self.privacy = self.privacy is True
+        if not isinstance(self.shortcuts, dict):
+            self.shortcuts = {}
+        self.shortcuts = {key: value for key, value in self.shortcuts.items() if isinstance(value, str)}
         return self
 
     @classmethod
@@ -185,14 +194,21 @@ def config_path() -> Path:
     return _root() / "config.json"
 
 
-def load_settings() -> Settings:
+def load_settings(notify=None) -> Settings:
     p = config_path()
-    if p.exists():
-        try:
-            return Settings.from_dict(json.loads(p.read_text(encoding="utf-8")))
-        except Exception:
-            pass
-    return Settings()
+    try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError("需要 JSON 对象")
+        return Settings.from_dict(data)
+    except FileNotFoundError:
+        return Settings()
+    except (ValueError, TypeError, OverflowError):
+        backup = p.with_suffix(f".broken-{time.time_ns()}.json")
+        p.rename(backup)
+        if notify:
+            notify(f"配置损坏，已备份为 {backup.name}。本次使用默认设置。")
+        return Settings()
 
 
 def save_settings(s: Settings) -> None:

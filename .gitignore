@@ -1,5 +1,6 @@
 # Local settings, assets and generated state
 /config.json
+/config.broken-*.json
 /config.local.*
 /data/
 /recordings/

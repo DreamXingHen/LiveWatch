@@ -4,9 +4,9 @@ from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout, QDialogButtonBox
 
 from ..sources.speech_filter import Speaker, speech_only, unit
-from ..sources.voice import audio_devices, microphone_command
+from ..sources.voice import audio_devices
 from ..sources.remote_audio import blocks
-from ..runtime import spawn
+from .enrollment import CancellableDialog, sample
 
 
 class _Sample(QThread):
@@ -20,7 +20,7 @@ class _Sample(QThread):
             if self.remote:
                 deadline = time.monotonic() + 7
                 data = bytearray()
-                for block in blocks(lambda: time.monotonic() < deadline):
+                for block in blocks(lambda: not self.isInterruptionRequested() and time.monotonic() < deadline):
                     if block is None:
                         data.clear()
                     else:
@@ -33,16 +33,13 @@ class _Sample(QThread):
                 device = self.device or next(iter(audio_devices()), '')
                 if not device:
                     raise ValueError('未找到录音设备')
-                result = spawn.run([*microphone_command(device), '-t', '4', '-f', 's16le', 'pipe:1'], timeout=10)
-                if result.returncode:
-                    raise ValueError('录音失败，请检查设备')
-                data = result.stdout
+                data = sample(self, device, 4)
             self.vector = Speaker().embedding(speech_only(data), minimum=1.6)
         except Exception as error:
             self.error = str(error)
 
 
-class SpeakerDialog(QDialog):
+class SpeakerDialog(CancellableDialog, QDialog):
     def __init__(self, remote, device, parent):
         super().__init__(parent)
         self.setWindowTitle('登记我的声音')
@@ -73,6 +70,9 @@ class SpeakerDialog(QDialog):
     def finish(self):
         sample, self.worker = self.worker, None
         sample.deleteLater()
+        if not self.isEnabled():
+            self.reject()
+            return
         self.button.setEnabled(True)
         self.cancel.setEnabled(True)
         if sample.error:

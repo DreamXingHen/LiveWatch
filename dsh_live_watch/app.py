@@ -16,7 +16,7 @@ import threading
 
 from PySide6.QtWidgets import QApplication
 
-from . import __version__
+from . import __version__, desktop
 from .config import load_settings
 from .mcp.assistant_tools import AssistantTools
 from .mcp.server import TOOL_DEFS, create_server
@@ -144,8 +144,18 @@ class App:
 
 def main() -> int:
     crash.install()
-    settings = load_settings()
-    settings.mcp_enabled = True
+    instance = desktop.Instance()
+    if not instance.primary:
+        return 0
+    try:
+        return _run(instance)
+    finally:
+        instance.close()
+
+
+def _run(instance):
+    warnings = []
+    settings = load_settings(warnings.append)
     app = QApplication(sys.argv)
     live = App(settings)
 
@@ -154,15 +164,19 @@ def main() -> int:
                    f"{settings.cells} 格 / MCP {settings.port}")
 
     win = MainWindow(settings, live.session, live.state, on_apply_settings=live.apply_settings)
-    win.show()
-    win.initialize(live.start)
-
-    code = app.exec()
     try:
+        win.attach_desktop(instance)
+        if settings.start_minimized and not warnings:
+            win.to_tray()
+        else:
+            win.show()
+        win.initialize(live.start)
+        for message in warnings:
+            live.state.log(message, 'warn')
+            win._reply(message)
+        return app.exec()
+    finally:
         live.shutdown()
-    except Exception:
-        pass
-    return code
 
 
 if __name__ == "__main__":

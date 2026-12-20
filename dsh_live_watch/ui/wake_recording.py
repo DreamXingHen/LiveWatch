@@ -5,9 +5,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..runtime import spawn
+from .enrollment import CancellableDialog, sample
 from ..sources.recorded_wake import SAMPLES_REQUIRED, make_sample, validate_samples
-from ..sources.voice import audio_devices, microphone_command
+from ..sources.voice import audio_devices
 
 
 class _Recorder(QThread):
@@ -19,15 +19,12 @@ class _Recorder(QThread):
 
     def run(self):
         try:
-            result = spawn.run([*microphone_command(self.device), '-t', '3', '-f', 's16le', 'pipe:1'], timeout=8)
-            if result.returncode:
-                raise RuntimeError(result.stderr.decode('utf-8', errors='replace').strip())
-            self.sample = make_sample(result.stdout)
+            self.sample = make_sample(sample(self, self.device, 3))
         except Exception as error:
             self.error = str(error)
 
 
-class WakeRecordingDialog(QDialog):
+class WakeRecordingDialog(CancellableDialog, QDialog):
     def __init__(self, words, recordings, preferred_device, parent=None):
         super().__init__(parent)
         self.setWindowTitle('录音登记唤醒词')
@@ -109,6 +106,9 @@ class WakeRecordingDialog(QDialog):
     def _recorded(self):
         worker, self.worker = self.worker, None
         worker.deleteLater()
+        if not self.isEnabled():
+            self.reject()
+            return
         if worker.error:
             self._refresh(f'录音未登记：{worker.error}')
             return

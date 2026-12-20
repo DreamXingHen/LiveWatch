@@ -122,7 +122,7 @@ class SetupUiTests(unittest.TestCase):
             cancel_event.wait(3)
             raise setup.SetupCancelled()
         with TemporaryDirectory() as directory, patch.object(speech_setup, 'ROOT', Path(directory)), \
-                patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes), \
+                patch.object(QMessageBox, 'question', new=lambda *args: QMessageBox.Yes), \
                 patch('dsh_live_watch.ui.main_window.save_settings') as save, \
                 patch.object(speech_setup, 'setup_environment', side_effect=wait_for_stop):
             window = MainWindow(settings, session, state)
@@ -137,6 +137,13 @@ class SetupUiTests(unittest.TestCase):
                 time.sleep(.01)
             self.assertFalse(window.isVisible())
             self.assertIsNone(widget.worker)
+            # A recording Mock of QMessageBox.question retains its parent window
+            # until cyclic GC, which can run on a non-GUI worker.
+            import weakref
+            ref = weakref.ref(window)
+            del widget, window
+            app.processEvents()
+            self.assertIsNone(ref())
             save.assert_called_once()
 
     def test_confirm_cancel_failure_retry_and_refresh(self):

@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..paths import ROOT
+from .. import __version__, desktop
+from .shortcuts import ACTIONS
 from ..requirements_status import MODELS, issues, speech_issues
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
@@ -29,6 +31,8 @@ class SettingsPanel(QTabWidget):
     def __init__(self, settings: Settings, on_voice_enrollment=None):
         super().__init__()
         self.on_voice_enrollment = on_voice_enrollment
+        self.dialog = None
+        self.private = settings.privacy
         self.setObjectName("settingsTabs")
         self.source = QComboBox()
         for value, label in SOURCE_NAMES.items():
@@ -160,7 +164,7 @@ class SettingsPanel(QTabWidget):
         wake_layout = QHBoxLayout(wake_row)
         wake_layout.setContentsMargins(0, 0, 0, 0)
         wake_layout.addWidget(self.voice_wake_word, 1)
-        enroll = QPushButton("录音登记…")
+        self.enroll = enroll = QPushButton("录音登记…")
         enroll.clicked.connect(self._record_wake_word)
         wake_layout.addWidget(enroll)
         self.voice_status = self._note("")
@@ -202,6 +206,7 @@ class SettingsPanel(QTabWidget):
         speech.addRow('文字唤醒阈值', self.threshold)
         speech.addRow(self._note('数值越低越灵敏，已录音登记的唤醒词不受此值影响。'))
         speech.addRow(self.test_voice)
+        speech.addRow(self._note("测试时保存并启动监听，念唤醒词再提问，识别结果显示在本页上方。"))
         speech.addRow(self.independent)
         speech.addRow(self._note('启用无画面监听后，启动软件和停止采集后仍会监听。'))
         speech.addRow(self.asr_resident)
@@ -224,18 +229,35 @@ class SettingsPanel(QTabWidget):
         components.addRow(self._note("将模型 ZIP 解压到 models 后点击「重新检测」。唤醒和转录需要各自的模型。使用外部视觉服务时可忽略本地视觉提示。"))
         actions = QGridLayout()
         entries = (("重新检测", self._refresh_requirements),
-                   ("打开模型目录", lambda: self._open_folder("models")),
+                   ("打开模型目录", self._open_models),
                    ("Python 官网", lambda: QDesktopServices.openUrl(QUrl("https://www.python.org/downloads/windows/"))),
-                   ("打开日志目录", lambda: self._open_folder("logs")))
+                   ("打开日志目录", self._open_logs))
         for index, (title, callback) in enumerate(entries):
             button = QPushButton(title)
             button.clicked.connect(callback)
             actions.addWidget(button, index // 2, index % 2)
         components.addRow(actions)
+        self.env_tab = self.widget(self.count() - 1)
+        general = self._tab("通用与关于")
+        general.addRow(self._note(f"LiveWatch  {__version__}  ·  Apache-2.0"))
+        self.startup = QCheckBox("登录 Windows 时启动")
+        self.startup.setChecked(desktop.startup_enabled())
+        self.minimized = QCheckBox("启动后收至托盘")
+        self.minimized.setChecked(settings.start_minimized)
+        general.addRow(self.startup)
+        general.addRow(self.minimized)
+        general.addRow(self._note("下列全局快捷键留空即禁用。主键用字母、数字或 F1–F11。"))
+        self.shortcuts = {}
+        for action, title in ACTIONS.items():
+            edit = QLineEdit(settings.shortcuts.get(action, ''))
+            edit.setPlaceholderText("例如 Ctrl+Alt+P")
+            general.addRow(title, edit)
+            self.shortcuts[action] = edit
+        self.reset = QPushButton("恢复默认设置…")
+        general.addRow(self.reset)
         self.voice_missing = self._note("")
         prepare = QPushButton("准备语音环境")
-        env_tab = self.widget(self.count() - 1)
-        prepare.clicked.connect(lambda: self.setCurrentWidget(env_tab))
+        prepare.clicked.connect(self._show_environment)
         speech.insertRow(1, prepare)
         self.vision_missing = self._note("")
         speech.insertRow(1, self.voice_missing)
@@ -250,6 +272,15 @@ class SettingsPanel(QTabWidget):
         self._update_source()
         self._update_endpoint()
         self._update_voice_source()
+
+    def _show_environment(self):
+        self.setCurrentWidget(self.env_tab)
+
+    def _open_models(self):
+        self._open_folder("models")
+
+    def _open_logs(self):
+        self._open_folder("logs")
 
     def _open_folder(self, name):
         path = ROOT / name
@@ -352,7 +383,7 @@ class SettingsPanel(QTabWidget):
         source = self.voice_source.currentData()
         self.voice_form.setRowVisible(self.voice_target, source in ("device", "application"))
         self.voice_hint.setText("")
-        self.profile_button.setEnabled(source in ("device", "tts_mic"))
+        self.profile_button.setEnabled(not self.private and source in ("device", "tts_mic"))
         if source == "application":
             self.voice_targets.setCurrentWidget(self.voice_application)
             self._refresh_voice_targets()
@@ -413,6 +444,8 @@ class SettingsPanel(QTabWidget):
         self.voice_hint.setText('保存并应用后清除本机声纹。')
 
     def _enroll_speaker(self):
+        if self.private:
+            return
         missing = [v for k, v in issues().items() if k in ("语音环境", "声纹筛选")]
         if missing:
             QMessageBox.information(self, "声纹筛选", "；".join(missing))
@@ -426,6 +459,7 @@ class SettingsPanel(QTabWidget):
             self.on_voice_enrollment(True)
         try:
             dialog = SpeakerDialog(source == 'tts_mic', self.voice_device.currentText().strip(), self)
+            self.dialog = dialog
             if dialog.exec():
                 self.profile = dialog.profile
                 self.verify.setChecked(True)
@@ -434,10 +468,13 @@ class SettingsPanel(QTabWidget):
                 self.voice_hint.setText('已登记，请保存并应用。建议先用仅测试模式核对相似度。')
             dialog.deleteLater()
         finally:
+            self.dialog = None
             if self.on_voice_enrollment:
                 self.on_voice_enrollment(False)
 
     def _record_wake_word(self) -> None:
+        if self.private:
+            return
         words = parse_voice_wake_words(self.voice_wake_word.text())
         if not words:
             self.voice_hint.setText("先填写要登记的唤醒词，用 / 分隔多个词。")
@@ -447,17 +484,21 @@ class SettingsPanel(QTabWidget):
             self.on_voice_enrollment(True)
         try:
             dialog = WakeRecordingDialog(words, self.wake_recordings, self.voice_device.currentText(), self)
+            self.dialog = dialog
             if dialog.exec():
                 self.wake_recordings = dialog.recordings
             dialog.deleteLater()
         finally:
+            self.dialog = None
             if self.on_voice_enrollment:
                 self.on_voice_enrollment(False)
 
     def read(self, previous: Settings) -> Settings:
         wake_words = parse_voice_wake_words(self.voice_wake_word.text())
         recordings = {word: self.wake_recordings[word] for word in wake_words if word in self.wake_recordings}
+        shortcuts = {k: edit.text().strip() for k, edit in self.shortcuts.items() if edit.text().strip()}
         settings = replace(previous, source=self.source.currentData(),
+                           shortcuts=shortcuts, start_minimized=self.minimized.isChecked(),
                            srt_port=self.srt_port.value(), srt_secret=self.srt_secret.text(),
                            reaction_mode=self.reaction.currentData(), voice_profile=list(self.profile),
                            voice_verify=self.verify.isChecked(), voice_vad=self._vad_preference,

@@ -12,7 +12,7 @@
 | 采集 → SRT 端口、密码 | `srt_port=18930`，`srt_secret` 留空 | 仅选择远端 OBS 时显示。UDP 端口范围 1024–65535。可选密码为 10–79 位英文字母、数字、下划线或短横线。推流地址见[双机教程](TWO_PC.md#先接画面) |
 | 视频小模型 → 启用分流 | `vlm_enabled=false` | 启用后检查「运行状态」及「服务管理」。随附模型停止采集后仍常驻，关闭分流或退出应用会停止随附服务。外部模型由原服务管理 |
 | 视频小模型 → 回应方式 | `reaction_mode=auto` | `auto` 允许重要画面自动交给 Agent，`local` 仅在窗口显示画面短提示，`quiet` 关闭自动回应。三种方式均允许主动提问。安静模式仍有本地推理，节省算力可直接关闭分流 |
-| Agent → 监听端口 | `port=8791` | MCP 地址默认为 `http://127.0.0.1:8791/mcp`。启动软件时开启接口，运行期间可关闭。需要宿主领取待办才会收到回答 |
+| Agent → 监听端口 | `port=8791` | MCP 地址默认为 `http://127.0.0.1:8791/mcp`。默认开启，保存关闭后下次启动仍保持关闭。需要宿主领取待办才会收到回答 |
 
 ## 语音
 
@@ -37,3 +37,15 @@
 4. **已转录但 Agent 没回应**。取消「仅测试语音」，确认 MCP 已启动、地址一致且 [DSH 插件](../dsh-plugin-livewatch-wake/README.md) 或其他宿主正在领取任务。画面短提示只在窗口显示。
 5. **启动或加载失败**。运行 `Start-LiveWatch.cmd --check`，检查 SQLite 数据目录、运行时和模型。模型下载与文件位置见 [README](../README.md)。
 
+## 快捷操作与后台运行
+
+「暂停观察」保留采集和录像。「隐私暂停」会停止画面、录像、语音监听与登记录音，也可在托盘菜单切换。解除时恢复本次暂停前的采集状态。隐私暂停会跨重启保留，重新启动软件后画面仍需手动开启。已保存的历史、已交给 Agent 的任务、MCP 服务和常驻模型不受影响。
+
+- 「通用与关于」可设 `start_minimized` 和 `shortcuts`，后者使用 `privacy`、`capture`、`recording`、`voice`、`pause`。快捷键默认留空，例如 `Ctrl+Alt+P`。已占用时请换一组。登录启动只写当前用户的 Windows 启动项。
+- 「开始监听」可在未打开画面时使用已保存的音源和唤醒设置。快捷按钮临时切换，长期偏好用语音和录像页保存。录像复用当前视频帧，关闭画面会结束录像，回放文件无法录像。
+- `privacy` 记录隐私暂停状态。恢复默认需点「保存并应用」，保留声纹、唤醒词与 SRT 密码。无法解析的配置会更名为 `config.broken-时间戳.json`，请勿公开。
+- 语音页可查看转录模型加载状态。勾选「仅测试」并保存，启动监听后说唤醒词和问题，看结果是否正确。若一直等待远端音源，检查两端分轨、连接状态和对端的麦克风发送选项。
+
+同一 Windows 会话的新版 Personal-TTS 从面板或 MCP 播报时，会发出本地播放标记。LiveWatch 暂停检测唤醒词并清除半句，播放结束约 0.65 秒后恢复。此时说话也可能被忽略。无法覆盖另一台电脑独立发起的播放、浏览器或第三方播放器。建议使用远端麦克风分轨并佩戴耳机。
+
+实现参考 [Windows 登录启动](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys)、[全局快捷键](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)和[通知区域](https://learn.microsoft.com/en-us/windows/win32/shell/notification-area)。

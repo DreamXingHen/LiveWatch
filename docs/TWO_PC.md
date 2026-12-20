@@ -32,3 +32,6 @@
 - 为了收到回复，需在「Agent」页开启 MCP，并用 [DSH 唤醒插件](../dsh-plugin-livewatch-wake/README.md) 或其他支持 watch_claim_task 的 Agent 接收待办。使用新版插件前重新加载插件。只有主动提问才会在本地陪伴模式下投递。自动播报仍需 Agent 选择调用 TTS，LiveWatch 的本地短提示只在窗口显示。
 - 如需排查，运行 `Start-LiveWatch.cmd --check`。它会检查模型和数据目录的 SQLite 写入能力，不会改动历史数据库。
 
+## 让 Agent 在游戏机播报
+
+在 Agent 电脑打开 Personal-TTS，完成实时互连。在同目录的 Personal-TTS MCP 调用 `play`，指定 `target` 为 `remote`。接收端无需合成模型。同一 Windows 会话的新版 Personal-TTS 从面板或 MCP 播报时，会发出本地播放标记。LiveWatch 暂停检测唤醒词并清除半句，播放结束约 0.65 秒后恢复。此时说话也可能被忽略。无法覆盖另一台电脑独立发起的播放、浏览器或第三方播放器。建议使用远端麦克风分轨并佩戴耳机。

@@ -56,6 +56,9 @@ class Session:
         self._assistant.policy.mode = settings.reaction_mode
         self.voice = VoiceInput(state)
         self._enrolling_voice = False
+        self.private = settings.privacy
+        self._resume_capture = self._resume_paused = False
+        self.manual_voice = self.manual_recording = None
         self._vlm_connection: object | None = None
         self._run: _CaptureRun | None = None
         self._lifecycle = threading.RLock()
@@ -75,13 +78,66 @@ class Session:
         run = self._run
         return run.recorder if run else None
 
+    def set_private(self, enabled):
+        with self._lifecycle:
+            if self._closed or enabled == self.private:
+                return
+            self.private = enabled
+            self.settings.privacy = enabled
+            if enabled:
+                self._resume_capture = bool(self._run and not self._run.finished.is_set())
+                self._resume_paused = self.paused
+                self._stop_locked()
+                self.state.log("隐私暂停 · 已停止画面、录像与语音监听")
+            elif self._resume_capture:
+                self._start_locked(paused=self._resume_paused)
+            else:
+                self._apply_voice()
+
+    @property
+    def recording_enabled(self):
+        return self.settings.cold_backup if self.manual_recording is None else self.manual_recording
+
+    def toggle_recording(self):
+        with self._lifecycle:
+            run = self._run
+            if self.private or not run or run.finished.is_set() or run.name == 'file':
+                return
+            if self.state.snapshot()['recorder']['status'] == 'error':
+                self._stop_recorder(run)
+                self.manual_recording = True
+            else:
+                self.manual_recording = not self.recording_enabled
+            if self.manual_recording:
+                self._start_recorder(run)
+            else:
+                self._stop_recorder(run)
+                self.state.set_recorder(status="off", detail="录像已停止")
+
+    @property
+    def listening(self):
+        if self.manual_voice is not None:
+            return self.manual_voice
+        return self.settings.voice_enabled and (self.settings.voice_independent or
+                bool(self._run and not self._run.finished.is_set()))
+
+    def toggle_voice(self):
+        with self._lifecycle:
+            if not self.private and not self._closed:
+                if self._enrolling_voice:
+                    return
+                self.manual_voice = not self.listening or self.state.snapshot()["voice"]["status"] == "error"
+                self._apply_voice()
+
     def start(self) -> None:
         with self._lifecycle:
-            if not self._closed and (self._run is None or self._run.finished.is_set()):
+            if not self.private and not self._closed and (self._run is None or self._run.finished.is_set()):
                 self._stop_locked()
                 self._start_locked()
 
     def _start_locked(self, *, engine: str | None = None, paused: bool = False, retry: bool = False) -> None:
+        if self.private:
+            return
         s = self.settings
         presets = self._preset_override
         if presets is None:
@@ -110,6 +166,7 @@ class Session:
                                    width=w, height=h, fps=0, frames=0, last_frame_ts=0.0)
             self.state.set_recorder(status="off", detail="画面源不可用", path=None, bytes=0)
             self.state.log(f"采集源失败：{exc}", "error")
+            self._apply_voice()
             return
 
         run = _CaptureRun(source, s.source, self.pipeline)
@@ -118,7 +175,7 @@ class Session:
                                width=w, height=h, fps=0, engine=source.engine,
                                frames=0, last_frame_ts=0.0)
         self.state.log(f"采集源启动：{s.source} / {source.engine} / {w}×{h}@{fps}")
-        if s.cold_backup and (s.source == 'srt' or (s.source == 'obs' and retry)):
+        if self.recording_enabled and (s.source == 'srt' or (s.source == 'obs' and retry)):
             self.state.set_recorder(status="starting", detail="等待第一帧", path=None, bytes=0, gaps=0)
         else:
             self._start_recorder(run)
@@ -145,7 +202,7 @@ class Session:
     def stop(self) -> None:
         with self._lifecycle:
             self._stop_locked()
-            if self.settings.voice_independent:
+            if self.listening:
                 self._apply_voice()
 
     def close(self) -> None:
@@ -189,6 +246,10 @@ class Session:
             if self._closed:
                 return
             previous = self.settings
+            if previous.cold_backup != settings.cold_backup:
+                self.manual_recording = None
+            if (previous.voice_enabled, previous.voice_independent) != (settings.voice_enabled, settings.voice_independent):
+                self.manual_voice = None
             old_input = self._capture_size(), self._capture_fps()
             self.settings = settings
             self._assistant.policy.mode = settings.reaction_mode
@@ -230,8 +291,8 @@ class Session:
 
     def _start_recorder(self, run: _CaptureRun) -> None:
         s = self.settings
-        if not s.cold_backup or run.name == "file":
-            detail = "文件回放期间不录制" if s.cold_backup else "录像已关闭"
+        if not self.recording_enabled or run.name == "file":
+            detail = "文件回放期间不录制" if self.recording_enabled else "录像已关闭"
             self.state.set_recorder(status="off", detail=detail, path=None, bytes=0, gaps=0)
             return
         try:
@@ -433,8 +494,7 @@ class Session:
         run = self._run
         if run and run.finished.is_set():
             run = None
-        if (not self._closed and settings.voice_enabled and not self._enrolling_voice
-                and (run is not None or settings.voice_independent)):
+        if not self.private and not self._closed and self.listening and not self._enrolling_voice:
             application = settings.voice_application if settings.voice_source == 'application' else None
             self.voice.start(settings.voice_device, settings.voice_wake_word,
                              partial(self._on_voice_question, run), application=application,
@@ -530,7 +590,7 @@ class Session:
                 if run.stopped.is_set():
                     break
                 now, steady = time.time(), time.monotonic_ns()
-                if last_seq < 0 and run.name in ('obs', 'srt') and self.settings.cold_backup:
+                if last_seq < 0 and run.name in ('obs', 'srt') and self.recording_enabled:
                     with self._lifecycle:
                         if run.stopped.is_set() or self._run is not run:
                             return
@@ -543,7 +603,7 @@ class Session:
                     directory = str(getattr(recorder, "out_dir", self.settings.backup_dir))
                 ref = FrameRef(run.id, run.name, seq, now, steady)
                 run.latest_sample = (ref, directory)
-                if self.settings.voice_enabled and not run.pipeline.paused:
+                if self.listening and not run.pipeline.paused:
                     previous = run.voice_frames
                     if previous and now - previous[0][0].captured_at >= 1.5:
                         previous = previous[-1:]
@@ -620,7 +680,7 @@ class Session:
             else:
                 self._stop_recorder(run)
                 self._apply_voice()
-                if self.settings.cold_backup and not run.source.source_is_file:
+                if self.recording_enabled and not run.source.source_is_file:
                     self.state.set_recorder(status="off", detail="采集已中断，录像已停止")
 
     def _observe_live(self, run: _CaptureRun) -> None:

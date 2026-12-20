@@ -14,6 +14,7 @@ import wave
 import numpy as np
 
 from ..config import parse_voice_wake_words
+from .playback_marker import speaking
 from ..paths import PROCESS_AUDIO, ffmpeg_path
 from ..runtime import spawn
 from .recorded_wake import MAX_SECONDS, RecordedWakeWords
@@ -342,7 +343,7 @@ class VoiceInput:
             with self._ready:
                 if self._run is not run:
                     return
-                prefix = '仅测试 · ' if run.options.get('test') else ''
+                prefix = '仅测试 · 不投递 · ' if run.options.get('test') else ''
                 self.state.set_voice('listening', prefix + identity + (
                     f'已识别：{question[:100]}' if question else self._listen_label(run)))
             if question and not run.options.get('test'):
@@ -387,12 +388,15 @@ class VoiceInput:
 
     def _feed(self, run, gate, name, blocks):
         connected = None
+        blocked = False
         context = None
         for block in blocks:
             if not self.is_current(run):
                 return
-            if block is None:
-                if connected is not False:
+            suppress = block is not None and speaking()
+            if block is None or suppress:
+                if connected is not False or blocked != suppress:
+                    blocked = suppress
                     connected = False
                     context = None
                     gate.command = None
@@ -401,7 +405,12 @@ class VoiceInput:
                     gate._reset_listening()
                     with self._ready:
                         if self._run is run:
-                            self.state.set_voice('waiting', '等待 Personal-TTS 两端启用分轨并连接')
+                            if suppress:
+                                self.state.set_voice('waiting', 'Personal-TTS 播报中 · 暂停唤醒')
+                            elif run.options.get('track'):
+                                self.state.set_voice('waiting', f'{name} · 等待连接，请检查两端分轨和配对')
+                    if gate.phonetic:
+                        gate.phonetic.reset()
                 continue
             word, wav, expired = gate.feed(block)
             if word and run.snapshot:
@@ -412,7 +421,8 @@ class VoiceInput:
                 if self._run is not run:
                     return
                 if not connected or expired:
-                    self.state.set_voice('listening', f'{self._listen_label(run)} · {name}')
+                    link = '已连接 · ' if run.options.get('track') else ''
+                    self.state.set_voice('listening', f'{link}{name} · {self._listen_label(run)}')
                     connected = True
                 if word:
                     self.state.set_voice('listening', f'检测到「{word}」，请说出问题')
