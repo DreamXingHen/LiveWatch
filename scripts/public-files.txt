@@ -11,6 +11,9 @@ Start-Local-Model.cmd
 Start-WakeBridge.cmd
 THIRD_PARTY.md
 acp-vision.patch.yml
+assets/app.ico
+assets/app.svg
+assets/mark.png
 diag_gate.py
 docs/ASSISTANT_USAGE.md
 docs/SETTINGS.md

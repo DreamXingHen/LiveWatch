@@ -48,3 +48,7 @@ py -3.13 -m venv .venv
 开发源码另需 requirements.txt 中的依赖、FFmpeg、进程音频和视觉工具。Start-LiveWatch.cmd --check 会检查整套模型，缺少可选项时会报缺失。
 
 如缺少 py 命令，可直接使用官网安装版 python.exe 的完整路径创建环境。请勿用面板内置的精简解释器创建虚拟环境。单独复制 EXE 无法启动。开发者可运行 setup/Build.ps1 构建启动器，无需发布标签或下载清单。
+
+## 应用图标
+
+`assets/app.svg` 是图标原稿，`assets/mark.png` 用于展示。构建启动器时请保留 `assets/app.ico`，执行 `setup/Build.ps1` 会将多尺寸图标嵌入 EXE。

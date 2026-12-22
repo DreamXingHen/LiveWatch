@@ -1,4 +1,10 @@
-# LiveWatch
+# <img src="assets/mark.png" width="32" alt=""> LiveWatch
+
+## 面板导航
+
+薄荷青眼睛图标代表 LiveWatch。左侧选画面来源并点「保存并应用」，再点右上角「开始采集」。右侧故事板中的播放图形是等待提示。下方可切换「观察记录」与「运行日志」。
+
+顶部六张状态卡分别显示采集、观察、录像、视频小模型、语音唤醒和 Agent 接口的状态。将鼠标停在卡片上可查看详情。颜色含义和排查方法见[状态卡](docs/SETTINGS.md#状态卡)。
 
 ## 后台与设置
 
@@ -67,7 +73,7 @@ LiveWatch 是 Windows 桌面助手。它从桌面或 OBS 收集画面，生成�
 
 ## 构建 EXE
 
-在 Windows 开发者命令提示符或 PowerShell 中，用 .NET Framework C# 编译器构建便携启动器。`LiveWatch.exe` 和运行资源应位于同一目录。根目录的启动器随源码提交。
+在 Windows 开发者命令提示符或 PowerShell 中，用 .NET Framework C# 编译器构建便携启动器。`LiveWatch.exe` 和运行资源应位于同一目录。根目录的启动器随源码提交。请保留整个 `assets/` 目录，图标源文件与构建说明见[应用图标](setup/README.md#应用图标)。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup\Build.ps1

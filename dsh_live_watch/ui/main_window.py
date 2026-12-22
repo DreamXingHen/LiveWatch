@@ -7,7 +7,7 @@ import threading
 import time
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QMenu, QSystemTrayIcon, QStyle,
     QListWidget, QListWidgetItem, QSplitter, QTabWidget, QMessageBox, QPlainTextEdit, QInputDialog,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..config import Settings, save_settings
 from .. import desktop
+from ..paths import ROOT
 from .shortcuts import Shortcuts, HotkeyFilter
 from .dashboard import STYLE, StatusCard, StoryboardPreview
 from .rules import manage_rules, show_history
@@ -48,6 +49,7 @@ class MainWindow(QWidget):
 
         self.setObjectName("liveWatch")
         self.setWindowTitle("LiveWatch 桌面助手")
+        self.setWindowIcon(QIcon(str(ROOT / "assets" / "app.ico")))
         self.setStyleSheet(STYLE)
         self.setMinimumSize(780, 550)
         self.resize(self.s.window_w or 1180, self.s.window_h or 720)
@@ -57,6 +59,7 @@ class MainWindow(QWidget):
         root.setSpacing(12)
         root.addLayout(self._header())
         statuses = QHBoxLayout()
+        statuses.setSpacing(8)
         self.row_cap = StatusCard("画面采集")
         self.row_observer = StatusCard("故事板与观察")
         self.row_rec = StatusCard("录像归档")
@@ -72,7 +75,7 @@ class MainWindow(QWidget):
         split.setChildrenCollapsible(False)
         split.addWidget(self._settings())
         split.addWidget(self._workspace())
-        split.setSizes([370, 768])
+        split.setSizes([min(424, self.width() // 2 + 6), 700])
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         root.addWidget(split, 1)
@@ -93,7 +96,9 @@ class MainWindow(QWidget):
         self.instance = instance
         self.timer.timeout.connect(self._check_instance)
         if QSystemTrayIcon.isSystemTrayAvailable():
-            icon = self.style().standardIcon(QStyle.SP_ComputerIcon)
+            icon = self.windowIcon()
+            if icon.isNull():
+                icon = self.style().standardIcon(QStyle.SP_ComputerIcon)
             self.tray = QSystemTrayIcon(icon, self)
             self.menu = QMenu(self)
             self.menu.addAction("显示面板", self.restore)
@@ -132,6 +137,10 @@ class MainWindow(QWidget):
 
     def _header(self) -> QHBoxLayout:
         row = QHBoxLayout()
+        row.setSpacing(8)
+        mark = QLabel()
+        mark.setPixmap(self.windowIcon().pixmap(36, 36))
+        row.addWidget(mark)
         row.addWidget(_label("LiveWatch", "title"))
         row.addStretch(1)
         self.btn_pause = QPushButton("暂停观察")
@@ -151,7 +160,7 @@ class MainWindow(QWidget):
         self.btn_privacy.clicked.connect(self._privacy)
         self.btn_tray = QPushButton("托盘")
         self.btn_tray.clicked.connect(self.to_tray)
-        for button in (self.btn_capture, self.btn_pause, self.btn_test, self.btn_privacy, self.btn_tray, self.btn_quit):
+        for button in (self.btn_test, self.btn_privacy, self.btn_tray, self.btn_quit, self.btn_pause, self.btn_capture):
             row.addWidget(button)
         return row
 
@@ -161,7 +170,9 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        layout.addWidget(_label("功能设置", "section"))
+        title = _label("功能设置", "section")
+        title.setMinimumHeight(34)
+        layout.addWidget(title)
         self.controls = SettingsPanel(self.s, on_voice_enrollment=self.session.set_voice_enrollment)
         self.controls.reset.clicked.connect(self._reset)
         layout.addWidget(self.controls, 1)
